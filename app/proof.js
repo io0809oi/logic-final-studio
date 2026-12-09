@@ -338,7 +338,8 @@ globalThis.Proof = (() => {
     // Old versions saved an untouched answer template just by opening a low-level exercise.
     if(!opts.exam&&!saved.editorVersion&&Array.isArray(saved.rows)&&template.length>premCount
       &&saved.nextDepth===(template.at(-1)?.depth||0)&&saved.mode===(q.mode||'basic')
-      &&JSON.stringify(normalize(saved.rows))===JSON.stringify(normalize(template)))saved={};
+      &&JSON.stringify(normalize(saved.rows).map(comparable))===JSON.stringify(normalize(template).map(comparable)))saved={};
+    function comparable(r){return {...r,formula:L.compactNotation(r.formula)};}
     const rows=normalize(Array.isArray(saved.rows)?saved.rows:initial(q));
     let nextDepth=Number.isInteger(saved.nextDepth)?saved.nextDepth:rows.at(-1)?.depth||0;
     let mode=q.mode==='basic'?'basic':saved.mode||q.mode||'basic', focusIx=rows.length-1, report=null;
@@ -459,7 +460,7 @@ globalThis.Proof = (() => {
         line.append(make('span','pe-num',String(ix+1)));
         const indent=make('div','pe-scope'+(r.rule==='Ass'?' assumption':''));
         for(let j=0;j<Math.min(20,r.depth);j++)indent.append(make('i'));
-        const form=make('input','pe-formula');form.type='text';form.value=r.formula||'';form.setAttribute('aria-label',(ix+1)+'행 논리식');form.readOnly=locked;form.spellcheck=false;form.autocomplete='off';form.placeholder='논리식';
+        const form=make('input','pe-formula');form.type='text';form.value=locked?L.compactNotation(r.formula||''):r.formula||'';form.setAttribute('aria-label',(ix+1)+'행 논리식');form.readOnly=locked;form.spellcheck=false;form.autocomplete='off';form.placeholder='논리식';
         form.addEventListener('focus',()=>{focusIx=ix;picker.replaceChildren();});
         form.addEventListener('input',()=>{r.formula=form.value;clearFeedback();save();});indent.append(form);line.append(indent);
         const select=make('select');select.setAttribute('aria-label',(ix+1)+'행 규칙');

@@ -415,6 +415,13 @@
 .practice-paging small { font-variant-numeric: tabular-nums; color: var(--muted); }
 .practice-list .empty h3, .practice-editor .empty h3 { font-size: 1rem; margin-bottom: .75rem; }
 .practice-editor .mathkeys { margin: .5rem 0; }
+.predicate-note {
+  margin: .32rem 0 .5rem;
+  font-size: .82rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.predicate-note code { color: var(--ink); }
 .practice-editor #feedback:empty { display: none; }
 .studio-menu {
   margin-top: 1rem;

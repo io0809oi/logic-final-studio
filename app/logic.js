@@ -14,17 +14,38 @@ globalThis.Logic = (() => {
   }
   function tokenize(raw) {
     if (typeof raw!=='string' || raw.length>2500) throw syntax(0,'논리식은 2,500자 이내로 입력하세요.');
+    let source='',offset=0;
+    const positions=[];
+    for(const glyph of raw){
+      const start=offset;offset+=glyph.length;
+      if(/[\u200b-\u200d\u2060\u2061\ufeff]/u.test(glyph))continue;
+      let plain=glyph;
+      if(/[\uff01-\uff5e]/u.test(glyph))plain=glyph.normalize('NFKC');
+      else if(/[\u2100-\u214f\u{1d400}-\u{1d7ff}]/u.test(glyph)){
+        const letter=glyph.normalize('NFKC');
+        if(/^[A-Za-z0-9]$/.test(letter))plain=letter;
+      }
+      source+=plain;
+      for(let j=0;j<plain.length;j++)positions.push(start);
+    }
     const out=[];
     const re=/\s+|<->|<=>|->|=>|!=|[A-Za-z][0-9₀-₉]*|[0-9]+|./gu;
-    for (const m of raw.matchAll(re)) {
+    for (const m of source.matchAll(re)) {
       if (/^\s+$/.test(m[0])) continue;
       const s=m[0].replace(/[₀-₉]/g,c=>String(subs.indexOf(c)));
-      out.push({s:tokens[s]||s,pos:m.index});
+      out.push({s:tokens[s]||s,pos:positions[m.index],subscript:/[₀-₉]/.test(m[0]),digitsAt:positions[m.index+1]});
     }
     out.push({s:'',pos:raw.length}); return out;
   }
-  function reader(raw) {
+  function reader(raw,vocabulary) {
     const t=tokenize(raw); let i=0;
+    // A plain digit immediately after a symbol can also be a symbol index.
+    // Only resolve it as a numeric argument when the exercise declares that reading.
+    if(vocabulary)for(let j=t.length-2;j>=0;j--){
+      const token=t[j],match=/^([A-Z])([0-9]+)$/.exec(token.s);
+      if(!match||token.subscript||Object.hasOwn(vocabulary.predicates,token.s)||!vocabulary.predicates[match[1]]||!vocabulary.numbers.has(match[2]))continue;
+      t.splice(j,1,{s:match[1],pos:token.pos},{s:match[2],pos:token.digitsAt});
+    }
     const at=(n=0)=>t[i+n]?.s??'';
     const fail=m=>{throw syntax(t[i]?.pos??raw.length,m);};
     const take=()=>t[i++].s;
@@ -73,14 +94,19 @@ globalThis.Logic = (() => {
       }
       if(upper.test(at())) {
         const name=take(),args=[];
-        if(at()==='(') {
-          take();args.push(term());while(at()===','){take();args.push(term());}expect(')','술어의 논항 뒤에 쉼표나 닫는 괄호가 필요합니다.');
-        } else {
-          while(letters.test(at())||/^\d+$/.test(at())) {
-            if(at()==='v' && (upper.test(at(1))||['¬','∀','∃','⊥','[','{','('].includes(at(1)) || startsIdentity(1))) break;
-            args.push(term());
+        const wrapped=at()==='(';
+        let afterComma=false;
+        if(wrapped)take();
+        while(letters.test(at())||/^\d+$/.test(at())||(wrapped&&at()==='(')) {
+          if(!wrapped&&!afterComma&&at()==='v' && (upper.test(at(1))||['¬','∀','∃','⊥','[','{','('].includes(at(1)) || startsIdentity(1))) break;
+          args.push(term());
+          afterComma=false;
+          if(at()===','){
+            take();afterComma=true;
+            if(!letters.test(at())&&!/^\d+$/.test(at())&&!(wrapped&&at()==='('))fail('쉼표 뒤에 술어의 다음 논항이 필요합니다.');
           }
         }
+        if(wrapped){if(!args.length)fail('술어의 논항이 비어 있습니다.');expect(')','술어의 논항 뒤에 닫는 괄호가 필요합니다.');}
         return {k:'atom',name,args};
       }
       if(letters.test(at()) || /^\d+$/.test(at()) || startsIdentity()) {
@@ -120,14 +146,41 @@ globalThis.Logic = (() => {
       else if(!scope.includes(x.name)&&!variable(x.name)&&!sig.constants.includes(x.name))sig.constants.push(x.name);
     });return sig;
   }
-  function parse(s) {const f=reader(s).formula();signature(f);return f;}
+  function checkedFormula(s,vocabulary){const f=reader(s,vocabulary).formula();signature(f);return f;}
+  function parse(s){return checkedFormula(s);}
   const term=s=>reader(s).term();
   function names(f){const r=new Set();visit(f,null,(t,scope)=>{if(!t.args.length&&!scope.includes(t.name))r.add(t.name);});return r;}
   const free=f=>new Set([...names(f)].filter(variable));
   function printTerm(t){return t.name+(t.args.length?'('+t.args.map(printTerm).join(',')+')':'');}
+  function printPredicate(name,args){
+    return name+args.map(t=>(/^\d/.test(t.name)?' ':'')+printTerm(t)).join('');
+  }
+  // Formula fragments in instructions and feedback keep their surrounding prose
+  // and connective style. Only rewrite a complete, parseable predicate call.
+  function compactNotation(text){
+    if(typeof text!=='string'||!text.includes('('))return text;
+    const re=/[A-Z][0-9₀-₉]*\(/g;
+    let output='',cursor=0,match;
+    while((match=re.exec(text))){
+      if(match.index>0&&/[A-Z]/.test(text[match.index-1]))continue;
+      let end=re.lastIndex,level=1;
+      for(;end<text.length&&level;end++){
+        if(text[end]==='(')level++;else if(text[end]===')')level--;
+        else if(!/[a-z0-9₀-₉, \t]/.test(text[end]))break;
+      }
+      if(level!==0)continue;
+      const fragment=text.slice(match.index,end);
+      try{
+        const f=parse(fragment);if(f.k!=='atom'||!f.args.length)continue;
+        output+=text.slice(cursor,match.index)+printPredicate(f.name,f.args);
+        re.lastIndex=cursor=end;
+      }catch{/* The parenthesis belongs to another part of the sentence. */}
+    }
+    return cursor?output+text.slice(cursor):text;
+  }
   const signs={and:' & ',or:' ∨ ',imp:' → ',iff:' ⇔ ',nand:' ↑ '};
   function print(f) {
-    if(f.k==='atom') return f.name+f.args.map(printTerm).join('');
+    if(f.k==='atom') return printPredicate(f.name,f.args);
     if(f.k==='eq')return printTerm(f.a)+'='+printTerm(f.b);
     if(f.k==='bot')return '⊥';
     if(f.k==='not')return '~'+print(f.a);
@@ -234,7 +287,7 @@ globalThis.Logic = (() => {
   function paraphrase(f) {
     const p=paraphrase;
     switch(f.k){
-      case 'atom':return f.args.length?f.name+'('+f.args.map(printTerm).join(', ')+')가 성립한다':f.name+'가 참이다';
+      case 'atom':return f.args.length?print(f)+'가 성립한다':f.name+'가 참이다';
       case 'eq':return printTerm(f.a)+'와 '+printTerm(f.b)+'가 같은 대상이다';
       case 'bot':return '모순이다';
       case 'not':return '「'+p(f.a)+'」가 거짓이다';
@@ -338,12 +391,17 @@ globalThis.Logic = (() => {
   }
   function grade(raw,targets,context={}) {
     const result=(status,reason,extra={})=>({status,fraction:status==='correct'?1:0,reason,...extra});
-    let f;
-    try{f=parse(raw);}catch(e){return result('incorrect',e.message,{pos:e.pos});}
     let answers;
     try{answers=(Array.isArray(targets)?targets:[targets]).map(x=>typeof x==='string'?parse(x):x);}
     catch(e){return result('review','등록된 정답의 표기를 확인해야 합니다.');}
     if(!answers.length)return result('review','비교할 번역 예시가 없습니다.');
+    const vocabulary={predicates:{},numbers:new Set()};
+    for(const a of answers){
+      const sig=signature(a);Object.assign(vocabulary.predicates,sig.predicates);
+      for(const c of sig.constants)if(/^\d+$/.test(c))vocabulary.numbers.add(c);
+    }
+    let f;
+    try{f=checkedFormula(raw,vocabulary);}catch(e){return result('incorrect',e.message,{pos:e.pos});}
     const open=free(f);
     if(open.size&&answers.every(a=>!free(a).size)){
       let pos;
@@ -376,5 +434,5 @@ globalThis.Logic = (() => {
       b.addEventListener('click',()=>{const el=typeof input==='function'?input():input;if(!el||el.readOnly)return;el.focus();el.setRangeText(insert,el.selectionStart,el.selectionEnd,'end');el.dispatchEvent(new Event('input',{bubbles:true}));});container.append(b);
     }
   }
-  return {parse,term,print,printTerm,same,free,names,subst,signature,visit,termLeaves,treeKey,variable,evaluate,grade,modelText,paraphrase,renderKeyboard};
+  return {parse,term,print,printTerm,compactNotation,same,free,names,subst,signature,visit,termLeaves,treeKey,variable,evaluate,grade,modelText,paraphrase,renderKeyboard};
 })();

@@ -4,6 +4,7 @@ const all=[...globalThis.BANK,...globalThis.RECALL,...globalThis.COMPOUND,...glo
 const byId=new Map(all.map(q=>[q.id,q]));
 const $=s=>document.querySelector(s);
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const formulaText=text=>E(Logic.compactNotation(text));
 const icons={
 logo:'<path d="M3 17 11 3l9 16H6l5-9 4 7"/>',home:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
 book:'<path d="M3 5c3-1 6 0 9 2 3-2 6-3 9-2v14c-3-1-6 0-9 2-3-2-6-3-9-2zM12 7v14"/>',proof:'<path d="M7 3H4v17h16M9 7h10M9 12h7M9 17h11"/>',tree:'<rect x="9" y="2" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/><rect x="2" y="17" width="6" height="4" rx="1"/><rect x="16" y="17" width="6" height="4" rx="1"/>',translation:'<path d="M3 4h10M8 3v2M5 8c1 4 4 7 8 8M12 6c-1 5-4 9-9 12M13 21l4-11 4 11M14 18h6"/>',exam:'<rect x="4" y="5" width="16" height="16" rx="2"/><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="m8 13 3 3 5-6"/>',chart:'<path d="M3 3v17h18M7 15l4-5 3 2 5-7"/>',note:'<path d="M6 3h13v18H6zM3 7h5M3 12h5M3 17h5M11 8h5M11 12h5"/>',star:'<path d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/>',layers:'<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',files:'<path d="M7 3h9l4 4v14H7zM16 3v5h4M3 6v12M10 12h7M10 16h5"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/>',moon:'<path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',chev:'<path d="m9 5 7 7-7 7"/>',drop:'<path d="m6 9 6 6 6-6"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',play:'<path d="m7 4 13 8-13 8z"/>',spark:'<path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/>',check:'<path d="m3 12 6 6L21 5"/>',archive:'<path d="M4 9h16v11H4zM3 4h18v5H3zM9 13h6"/>',flag:'<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',bulb:'<path d="M9 18c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM9 21h6"/>',pen:'<path d="m3 17 12-12 4 4L7 21H3zM14 6l4 4"/>',calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6M17 2v6M3 11h18"/>',target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'};
@@ -138,7 +139,7 @@ function filtered(){
   const last=new Map(state.attempts.map(a=>[a.id,a])),historyFlag=q=>filter.set==='all'?last.has(q.id):filter.set==='review'?last.get(q.id)?.status==='review':['incorrect','partial'].includes(last.get(q.id)?.status);
   return all.filter(q=>(!['proof','tree','translation'].includes(page)||q.kind===page)&&(page!=='star'||state.bookmarks.includes(q.id))&&(page!=='history'||historyFlag(q))&&(!filter.unit||String(q.unit)===filter.unit)&&(!filter.level||String(q.level)===filter.level)&&(!filter.origin||q.origin===filter.origin)&&(!filter.kind||q.kind===filter.kind)&&(!filter.search||[q.title,q.concept,q.source,q.prompt].join(' ').toLowerCase().includes(filter.search.toLowerCase())));
 }
-function rowsFor(qs){return qs.slice(0,limit).map(q=>{const a=state.attempts.filter(a=>a.id===q.id).at(-1);return '<article class="qrow"><button data-act="open" data-val="'+E(q.id)+'" class="rowmain"><span class="rowglyph">'+ico(icons[q.kind]?q.kind:'pen')+'</span><span><small>'+E(kind(q))+' · '+E(originNames[q.origin]||'강의 연습')+' · LV. '+q.level+'</small><b>'+E(q.title)+'</b><em>'+E(q.concept)+' · '+E(q.source)+'</em>'+(page==='history'&&a?'<span class="why">'+E(a.reason)+'</span>':'')+'</span></button><div class="rowend">'+(a?tag(statusName[a.status]):'')+iconbtn('bookmark',state.bookmarks.includes(q.id)?'즐겨찾기 해제':'즐겨찾기', 'star',q.id)+'</div></article>';}).join('');}
+function rowsFor(qs){return qs.slice(0,limit).map(q=>{const a=state.attempts.filter(a=>a.id===q.id).at(-1);return '<article class="qrow"><button data-act="open" data-val="'+E(q.id)+'" class="rowmain"><span class="rowglyph">'+ico(icons[q.kind]?q.kind:'pen')+'</span><span><small>'+E(kind(q))+' · '+E(originNames[q.origin]||'강의 연습')+' · LV. '+q.level+'</small><b>'+E(q.title)+'</b><em>'+E(q.concept)+' · '+E(q.source)+'</em>'+(page==='history'&&a?'<span class="why">'+formulaText(a.reason)+'</span>':'')+'</span></button><div class="rowend">'+(a?tag(statusName[a.status]):'')+iconbtn('bookmark',state.bookmarks.includes(q.id)?'즐겨찾기 해제':'즐겨찾기', 'star',q.id)+'</div></article>';}).join('');}
 function results(){const qs=filtered();return '<div class="sectiontitle"><b>문제 '+qs.length+'개</b></div>'+(qs.length?rowsFor(qs)+(qs.length>limit?button('more','더 보기 ('+(qs.length-limit)+'개 남음)','secondary more'):''):empty(page==='history'?'복습할 오답이 없습니다':page==='star'?'즐겨찾기한 문제가 없습니다':'조건에 맞는 문제가 없습니다',page==='star'?'문제 옆 별을 눌러 다시 풀 문제를 모아 보세요.':'문제 목록이나 다른 단원을 확인해 보세요.'));}
 function library(){
   const labels={bank:['QUESTION LIBRARY','전체 문제','강의 단원, 출처, 난이도를 골라 연습하세요.'],proof:['PROOF WORKSHOP','자연 연역','행을 추가하고 가정을 해제하면서 직접 증명을 구성하세요.'],tree:['TABLEAU WORKSHOP','진리나무','열린 가지의 해석까지 확인하며 논증을 판단하세요.'],translation:['TRANSLATION','번역 연습','술어의 자리와 양화 범위를 정하고 구조를 비교하세요.'],history:['REVIEW','오답 노트','가장 최근의 채점에서 놓친 문제와 그 이유를 다시 확인하세요.'],star:['BOOKMARKS','즐겨찾기','나중에 다시 보고 싶은 문제를 모아 두는 곳입니다.']};
@@ -160,7 +161,7 @@ function rightPane(q){
     (hintShown?button('hidehints','힌트 접기','textbtn'):'')+
     button('solution',solutionOpen?'예시 풀이 접기':'예시 풀이 보기','textbtn')+
     (prior?button('prior','내 제출 기록','textbtn',q.id):'')+'</div>';
-  const hints=Array.from({length:hintShown},(_,i)=>'<div class="hintstep"><small>힌트 '+(i+1)+'</small><p>'+E(hintText(q,i+1,d))+'</p></div>').join('');
+  const hints=Array.from({length:hintShown},(_,i)=>'<div class="hintstep"><small>힌트 '+(i+1)+'</small><p>'+formulaText(hintText(q,i+1,d))+'</p></div>').join('');
   const solution=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p>'+(q.kind==='tree'?TreeTutor.illustrate(q,E):'')+'</section>':'';
   return controls+hints+solution;
 }
@@ -171,21 +172,25 @@ function relevantRules(q){
 function editorBody(q,exam){
   const d=getD(q.id).value||{};
   if(q.kind==='proof'||q.kind==='tree')return '<div id="editor"></div>';
-  if(q.kind==='choice')return '<fieldset class="answers"><legend>답 선택</legend>'+q.choices.map((c,i)=>'<label><input type="radio" name="answer" value="'+i+'" '+(d.pick===i?'checked':'')+'><span>'+String.fromCharCode(65+i)+'</span>'+E(c)+'</label>').join('')+'</fieldset>'+button('submit',exam?'답안 기록':'답안 제출','primary');
-  return '<label class="inputlabel" for="answer">'+(q.kind==='essay'?'나의 서술 답안':'나의 논리식')+'</label><textarea id="answer" spellcheck="false" rows="'+(q.kind==='essay'?5:3)+'" class="'+(q.kind==='essay'?'':'formula')+'" placeholder="'+(q.kind==='essay'?'판단과 그 근거를 적으세요.':'논리식을 입력하세요')+'">'+E(d.text||'')+'</textarea>'+(q.kind==='translation'?'<div id="keyboard" class="mathkeys"></div><details class="notation"><summary>키보드 입력 표기</summary><p>@ = ∀　 $ = ∃　 ~ = ¬　 &amp; = ∧　 v = ∨　 -&gt; = →　 &lt;-&gt; = ↔　 != = ≠　 | = ↑</p><p>Fx와 F(x), (∀x)Fx와 ∀x Fx를 모두 쓸 수 있습니다. 양화 범위가 복합식이면 괄호로 묶으세요.</p></details>':'')+'<div class="submitrow"><small>Ctrl + Enter로 제출</small>'+button('submit',exam?'답안 기록':q.kind==='essay'?'채점 기준으로 검토':'답안 제출','primary')+'</div>';
+  if(q.kind==='choice')return '<fieldset class="answers"><legend>답 선택</legend>'+q.choices.map((c,i)=>'<label><input type="radio" name="answer" value="'+i+'" '+(d.pick===i?'checked':'')+'><span>'+String.fromCharCode(65+i)+'</span>'+formulaText(c)+'</label>').join('')+'</fieldset>'+button('submit',exam?'답안 기록':'답안 제출','primary');
+  const isTranslation=q.kind==='translation', showNotation=isTranslation&&!q.form;
+  const keyboard=isTranslation?'<div id="keyboard" class="mathkeys"></div><details class="notation"><summary>키보드 입력 표기</summary><p>@ = ∀　 $ = ∃　 ~ = ¬　 &amp; = ∧　 v = ∨　 -&gt; = →　 &lt;-&gt; = ↔　 != = ≠　 | = ↑</p>'+(showNotation?'<p>(∀x)Fx와 ∀x Fx를 모두 쓸 수 있습니다. 양화 범위가 복합식이면 괄호로 묶으세요.</p>':'')+'</details>':'';
+  return '<label class="inputlabel" for="answer">'+(isTranslation?'나의 논리식':'나의 서술 답안')+'</label><textarea id="answer" spellcheck="false" rows="'+(isTranslation?3:5)+'" class="'+(isTranslation?'formula':'')+'" placeholder="'+(isTranslation?'논리식을 입력하세요':'판단과 그 근거를 적으세요.')+'" '+(showNotation?'aria-describedby="predicate-help"':'')+'>'+E(d.text||'')+'</textarea>'+
+    (showNotation?predicateNote():'')+keyboard+'<div class="submitrow"><small>Ctrl + Enter로 제출</small>'+button('submit',exam?'답안 기록':q.kind==='essay'?'채점 기준으로 검토':'답안 제출','primary')+'</div>';
 }
+function predicateNote(){return '<p class="predicate-note" id="predicate-help">술어는 <code>Lab</code>처럼 이어 씁니다. 괄호와 쉼표를 사용해 입력해도 같은 답으로 채점합니다.</p>';}
 function problem(q,exam){
   q=workingQuestion(q,getD(q.id));
   let extra='';
   const waiting=q.translationPrelude&&!getD(q.id).preCommitted;
   const premiseName=q.treeTask==='equivalence'?'문장':q.treeTask==='consistency'||q.treeTask==='infinite'?'시작 문장':'전제';
-  if(!waiting&&(q.kind==='proof'||q.kind==='tree'))extra='<div class="argument">'+(q.premises||[]).map((p,i)=>'<div><small>'+premiseName+' '+(i+1)+'</small><code>'+E(p)+'</code></div>').join('')+(q.goal?'<div class="goal"><small>'+(q.treeTask==='equivalence'?'문장 2':q.treeTask==='classification'?'대상 문장':q.treeTask==='infinite'?'대상 식':'목표')+'</small><code>'+E(q.goal)+'</code></div>':'')+'</div>';
+  if(!waiting&&(q.kind==='proof'||q.kind==='tree'))extra='<div class="argument">'+(q.premises||[]).map((p,i)=>'<div><small>'+premiseName+' '+(i+1)+'</small><code>'+formulaText(p)+'</code></div>').join('')+(q.goal?'<div class="goal"><small>'+(q.treeTask==='equivalence'?'문장 2':q.treeTask==='classification'?'대상 문장':q.treeTask==='infinite'?'대상 식':'목표')+'</small><code>'+formulaText(q.goal)+'</code></div>':'')+'</div>';
   const hasKey=typeof q.notation==='string'&&q.notation.length>0&&q.prompt.endsWith(q.notation);
   const task=hasKey?q.prompt.slice(0,-q.notation.length).trim():q.prompt;
-  const key=hasKey?'<details class="notation question-key"><summary>기호 사전</summary><p>'+E(q.notation)+'</p></details>':'';
+  const key=hasKey?'<details class="notation question-key"><summary>기호 사전</summary><p>'+formulaText(q.notation)+'</p></details>':'';
   return '<article class="panel problem"><div class="problemmeta">'+label(q)+(q.kind==='tree'?tag(Workshop.treeTasks[q.treeTask||'validity']):'')+'<span class="spacer"></span>'+
     (exam?'':button('resetask','다시 풀기','textbtn')+iconbtn('bookmark','즐겨찾기 전환','star',q.id))+
-    '</div><h2>'+E(exam?kind(q):q.title)+'</h2><p class="question">'+E(task)+'</p>'+key+extra+
+    '</div><h2>'+E(exam?kind(q):q.title)+'</h2><p class="question">'+formulaText(task)+'</p>'+key+extra+
     (exam?'':'<details class="problemfoot"><summary>'+E(unit(q))+' · 출처</summary><span>'+E(q.source)+'</span></details>')+
     '</article><section class="panel writearea">'+editorBody(q,exam)+'</section><div id="feedback" aria-live="polite"></div>';
 }
@@ -194,7 +199,7 @@ function attachEditor(q,exam){
   const d=getD(q.id);
   if(q.translationPrelude){
     const area=document.querySelector('.writearea');
-    area.insertAdjacentHTML('afterbegin','<fieldset class="prelude"><legend>1단계 · 기호화 (25%)</legend><p>'+E(q.translationPrelude.prompt)+'</p><label class="inputlabel" for="preanswer">나의 번역</label><textarea id="preanswer" rows="2">'+E(d.prelude||'')+'</textarea><div class="mathkeys" id="prekeys"></div></fieldset>');
+    area.insertAdjacentHTML('afterbegin','<fieldset class="prelude"><legend>1단계 · 기호화 (25%)</legend><p>'+formulaText(q.translationPrelude.prompt)+'</p><label class="inputlabel" for="preanswer">나의 번역</label><textarea id="preanswer" rows="2" aria-describedby="predicate-help">'+E(d.prelude||'')+'</textarea>'+predicateNote()+'<div class="mathkeys" id="prekeys"></div></fieldset>');
     const inp=$('#preanswer');inp.readOnly=!!d.preCommitted;
     inp.oninput=()=>{d.prelude=inp.value;persist();};if(!d.preCommitted){
       Logic.renderKeyboard(inp,$('#prekeys'));area.querySelector('.prelude').insertAdjacentHTML('beforeend','<p class="muted">내가 입력한 기호화를 전제로 이어서 풉니다. 번역과 후속 풀이는 각각 채점됩니다.</p>'+button('precommit','내 번역으로 '+(q.kind==='tree'?'나무':'증명')+' 시작','primary'));
@@ -284,26 +289,44 @@ function record(q,g){
 }
 function essayRubric(q,ctx,attemptIndex){
  const criteria=Array.isArray(q.rubric)?q.rubric:q.kind==='translation'?['술어·함수와 각 논항의 위치가 문장의 뜻과 일치한다.','양화 순서, 범위, 연결사가 의도한 진리조건을 정확히 준다.','필요한 존재·유일성·동일성 조건을 모두 표현했다.']:['핵심 결론을 정확히 썼다.','결론을 뒷받침하는 정의 또는 반례가 정확하다.'];
- return '<fieldset class="rubric"><legend>내 답안에서 충족한 기준</legend>'+criteria.map((r,i)=>'<label><input type="checkbox" data-rubric="'+i+'">'+E(r)+'</label>').join('')+'</fieldset>'+button(ctx==='exam'?'selfexam':ctx==='archive'?'selfprior':'self','자기평가 기록','secondary',ctx==='archive'?attemptIndex:q.id);
+ return '<fieldset class="rubric"><legend>내 답안에서 충족한 기준</legend>'+criteria.map((r,i)=>'<label><input type="checkbox" data-rubric="'+i+'">'+formulaText(r)+'</label>').join('')+'</fieldset>'+button(ctx==='exam'?'selfexam':ctx==='archive'?'selfprior':'self','자기평가 기록','secondary',ctx==='archive'?attemptIndex:q.id);
 }
 function drawFeedback(){
   const el=$('#feedback');if(!feedback||!el)return;
   const q=qBy(feedback.id),g=feedback;
   el.innerHTML='<div class="feedback '+(g.status==='correct'?'success':'')+'"><div class="sectiontitle"><h3>'+E(statusName[g.status])+'</h3>'+
-    tag(g.status==='review'?'자기 검토':Math.round(g.fraction*100)+'%')+'</div><p>'+E(g.reason)+'</p>'+
+    tag(g.status==='review'?'자기 검토':Math.round(g.fraction*100)+'%')+'</div><p>'+formulaText(g.reason)+'</p>'+
     (g.status==='review'?button('reviewcriteria','채점 기준과 예시로 검토','secondary'):'')+
     '<div class="actionline">'+button('next','다음 추천 문제','primary')+button('similar','비슷한 문제','secondary')+'</div></div>';
   if(g.pos!=null&&$('#answer')){$('#answer').focus();$('#answer').setSelectionRange(g.pos,g.pos+1);}
 }
-function answerText(q){let vals=[];if(q.translationPrelude)vals.push('기호화 예시　'+q.translationPrelude.answers[0]);if(q.kind==='translation')vals.push(q.displayAnswer||q.answers[0]);if(q.kind==='choice')vals.push(q.choices[q.correct]);if(q.kind==='proof'&&q.model?.length)vals.push(q.model.map((r,i)=>(i+1)+'. '+('│ '.repeat(r.depth||0))+r.formula+'  '+r.refs+' '+(Proof.labels[r.rule]||r.rule)).join('\n'));vals.push(q.solution);return vals.join('\n\n');}
+function answerText(q){
+  const parts=[];
+  let explanation=Logic.compactNotation(q.solution);
+  if(q.translationPrelude)parts.push('기호화 예시　'+Logic.compactNotation(q.translationPrelude.answers[0]));
+  if(q.kind==='translation'){
+    const answer=Logic.compactNotation(q.displayAnswer||q.answers[0]);
+    parts.push(answer);
+    if(!q.form){
+      const body=explanation.replace(/^모범 번역[ \t]+/, '');
+      if(body===answer)explanation='';
+      else if(body.startsWith(answer+'\n'))explanation=body.slice(answer.length).trim();
+      else if(body.startsWith(answer+'. '))explanation=body.slice(answer.length+2);
+    }
+  }
+  if(q.kind==='choice')parts.push(Logic.compactNotation(q.choices[q.correct]));
+  if(q.kind==='proof'&&q.model?.length)parts.push(q.model.map((r,i)=>(i+1)+'. '+('│ '.repeat(r.depth||0))+Logic.compactNotation(r.formula)+'  '+r.refs+' '+(Proof.labels[r.rule]||r.rule)).join('\n'));
+  if(explanation)parts.push(explanation);
+  return parts.join('\n\n');
+}
 function stars(){document.querySelectorAll('button[data-act=bookmark]').forEach(b=>{const active=state.bookmarks.includes(b.dataset.val);b.classList.toggle('marked',active);b.setAttribute('aria-pressed',String(active));});}
 function report(){
   const stats=Object.entries(Study.groups).map(([k,t])=>[k,t,Study.unitProgress(state,all.filter(q=>q.unit==k))]).filter(([k])=>all.some(q=>q.unit==k));
   const concepts=[...new Set(all.map(q=>q.concept))].map(c=>[c,Study.progress(state,all.filter(q=>q.concept===c))]).filter(x=>x[1].rows.length).sort((a,b)=>a[1].score-b[1].score);
   const misses=state.attempts.filter(a=>['partial','incorrect'].includes(a.status)).slice(-8).reverse();
-  shell(subtitle('LEARNING ANALYTICS','숙련도 리포트','각 개념의 정답, 힌트 사용, 풀이 시간에 따라 다음 연습 난이도가 달라집니다.')+'<div class="reportgrid"><section class="panel"><h2>단원별 숙련도</h2>'+stats.map(([k,t,p])=>'<button class="meterrow" data-act="unit" data-val="'+k+'"><b>'+E(t)+'</b><span class="meter"><i style="width:'+p.score+'%"></i></span><small>'+(p.rows.length?p.score+'%':'진단 전')+'</small></button>').join('')+'</section><section class="panel"><h2>개념별 학습 상태</h2>'+(concepts.length?concepts.map(([c,p])=>'<div class="conceptrow"><b>'+E(c)+'</b><span>'+p.rows.length+'회 · '+p.score+'%</span></div>').join(''):empty('첫 풀이를 기다리고 있어요','채점이 끝나면 낮은 숙련도의 개념부터 표시합니다.'))+'</section></div><section class="panel gap"><h2>최근에 막힌 지점</h2>'+(misses.length?misses.map(a=>'<div class="auditentry">'+button('open',E(qBy(a.id).title),'textbtn',a.id)+'<p>'+E(a.reason)+'</p><small>'+fmtDate(a.time)+' · 힌트 '+a.hints+'회 · '+duration(a.seconds)+'</small></div>').join(''):'<p class="muted">부분 점수나 오답을 받은 풀이가 생기면 표시됩니다.</p>')+'</section>');
+  shell(subtitle('LEARNING ANALYTICS','숙련도 리포트','각 개념의 정답, 힌트 사용, 풀이 시간에 따라 다음 연습 난이도가 달라집니다.')+'<div class="reportgrid"><section class="panel"><h2>단원별 숙련도</h2>'+stats.map(([k,t,p])=>'<button class="meterrow" data-act="unit" data-val="'+k+'"><b>'+E(t)+'</b><span class="meter"><i style="width:'+p.score+'%"></i></span><small>'+(p.rows.length?p.score+'%':'진단 전')+'</small></button>').join('')+'</section><section class="panel"><h2>개념별 학습 상태</h2>'+(concepts.length?concepts.map(([c,p])=>'<div class="conceptrow"><b>'+E(c)+'</b><span>'+p.rows.length+'회 · '+p.score+'%</span></div>').join(''):empty('첫 풀이를 기다리고 있어요','채점이 끝나면 낮은 숙련도의 개념부터 표시합니다.'))+'</section></div><section class="panel gap"><h2>최근에 막힌 지점</h2>'+(misses.length?misses.map(a=>'<div class="auditentry">'+button('open',E(qBy(a.id).title),'textbtn',a.id)+'<p>'+formulaText(a.reason)+'</p><small>'+fmtDate(a.time)+' · 힌트 '+a.hints+'회 · '+duration(a.seconds)+'</small></div>').join(''):'<p class="muted">부분 점수나 오답을 받은 풀이가 생기면 표시됩니다.</p>')+'</section>');
   const errors=Object.entries(state.drafts).flatMap(([id,d])=>(d.mistakes||[]).map(m=>({...m,id}))).sort((a,b)=>b.time-a.time).slice(0,8);
-  if(errors.length)$('#main').insertAdjacentHTML('beforeend','<section class="panel gap"><h2>풀이 도중 수정한 규칙 적용</h2>'+errors.map(m=>'<div class="auditentry">'+button('open',E(qBy(m.id).title),'textbtn',m.id)+'<p>'+E(m.reason)+'</p></div>').join('')+'</section>');
+  if(errors.length)$('#main').insertAdjacentHTML('beforeend','<section class="panel gap"><h2>풀이 도중 수정한 규칙 적용</h2>'+errors.map(m=>'<div class="auditentry">'+button('open',E(qBy(m.id).title),'textbtn',m.id)+'<p>'+formulaText(m.reason)+'</p></div>').join('')+'</section>');
 }
 function ruleList(query=filter.search||''){const needle=query.toLowerCase();const matches=RULES.filter(r=>r.join(' ').toLowerCase().includes(needle));return matches.map(r=>'<details class="ruleitem"><summary><span class="ruletoken">'+E(r[0])+'</span><b>'+E(r[1])+'</b>'+ico('drop',15)+'</summary><p>'+E(r[2])+'</p><pre>'+E(r[3])+'</pre><small>'+E(r[4])+'</small></details>').join('')||empty('검색 결과가 없습니다','규칙 이름이나 기호를 바꿔 보세요.');}
 function popupRules(query){
@@ -348,7 +371,7 @@ function examHome(){
   if(examReview!=null&&state.exams[examReview]){
     const ex=state.exams[examReview],pending=ex.results.filter(g=>g.status==='review');
     const score=ex.results.reduce((n,g)=>n+g.points*g.fraction,0);
-    shell(subtitle('EXAM REVIEW','모의고사 채점표',fmtDate(ex.time)+' · '+(ex.timeout?'제한 시간 종료':'최종 제출')+' · '+duration(ex.seconds||0))+'<section class="panel examtotal"><div><div class="over">채점 결과</div><strong>'+num(score)+'<small> / 50점</small></strong></div><p>'+(pending.length?pending.length+'문항 검토 대기 · '+pending.reduce((n,g)=>n+g.points,0)+'점 미확정':'모든 문항의 채점이 끝났습니다.')+'</p>'+button('examback','모의고사 목록','secondary')+'</section><div class="gap">'+ex.results.map((g,i)=>{const q=qBy(g.id);return '<details class="panel examresult"><summary><span class="index">'+String(i+1).padStart(2,'0')+'</span><b>'+E(q.title)+'</b>'+tag(statusName[g.status])+'<strong>'+num(g.fraction*g.points)+' / '+g.points+'점</strong></summary><p>'+E(q.prompt)+'</p><div class="answerbox"><small>제출 답안</small><pre>'+E(draftText(q,g.answer,g.prelude))+'</pre></div><p><b>채점 근거</b><br>'+E(g.reason)+'</p><p class="solution">'+E(answerText(q))+'</p>'+(g.status==='review'?essayRubric(q,'exam'):'')+button('open','이 문제 다시 풀기','secondary',q.id)+'</details>';}).join('')+'</div>');
+    shell(subtitle('EXAM REVIEW','모의고사 채점표',fmtDate(ex.time)+' · '+(ex.timeout?'제한 시간 종료':'최종 제출')+' · '+duration(ex.seconds||0))+'<section class="panel examtotal"><div><div class="over">채점 결과</div><strong>'+num(score)+'<small> / 50점</small></strong></div><p>'+(pending.length?pending.length+'문항 검토 대기 · '+pending.reduce((n,g)=>n+g.points,0)+'점 미확정':'모든 문항의 채점이 끝났습니다.')+'</p>'+button('examback','모의고사 목록','secondary')+'</section><div class="gap">'+ex.results.map((g,i)=>{const q=qBy(g.id);return '<details class="panel examresult"><summary><span class="index">'+String(i+1).padStart(2,'0')+'</span><b>'+E(q.title)+'</b>'+tag(statusName[g.status])+'<strong>'+num(g.fraction*g.points)+' / '+g.points+'점</strong></summary><p>'+formulaText(q.prompt)+'</p><div class="answerbox"><small>제출 답안</small><pre>'+E(draftText(q,g.answer,g.prelude))+'</pre></div><p><b>채점 근거</b><br>'+formulaText(g.reason)+'</p><p class="solution">'+E(answerText(q))+'</p>'+(g.status==='review'?essayRubric(q,'exam'):'')+button('open','이 문제 다시 풀기','secondary',q.id)+'</details>';}).join('')+'</div>');
     return;
   }
   shell(subtitle('MOCK EXAM','실전 모의고사','제한 시간 안에 8문제를 풀고, 문항별 점수와 채점 근거를 확인하세요.')+'<div class="examstart panel"><div class="examicon">'+ico('exam',34)+'</div><div><div class="over">기말 유형 조합 · 창작 모의고사</div><h2>50점 실전 연습</h2><p>번역 3문제, 자연 연역 2문제, 진리나무 2문제, 개념·추리 선택형 1문제를 문제은행에서 고릅니다. 풀이 중에는 힌트와 해설이 숨겨지고, 시간이 끝나면 작성한 답안이 제출됩니다.</p><label class="inputlabel" for="minutes">시험 시간</label><div class="actionline"><input id="minutes" type="number" min="1" max="240" value="60" aria-label="시험 시간(분)"><span>분</span>'+button('examstart','모의고사 시작','primary','','play')+'</div><p class="muted">1~240분 · 자동 저장 · 증명과 나무는 부분점수 적용</p></div></div><section class="panel gap"><h2>지난 모의고사</h2>'+(state.exams.length?state.exams.map((e,i)=>button('examresult',fmtDate(e.time)+' · '+num(e.results.reduce((n,a)=>n+a.fraction*a.points,0))+' / 50점','examlink',i)).reverse().join(''):'<p class="muted">시험을 제출하면 여기에 채점표가 남습니다.</p>')+'</section>');
@@ -397,7 +420,7 @@ function flipBookmark(id){if(!qBy(id))return;const saved=state.bookmarks.include
 function pastAnswers(q){
   const body=state.attempts.map((a,i)=>({a,i})).filter(({a})=>a.id===q.id).reverse().map(({a,i})=>
     '<details class="examresult"><summary>'+E(fmtDate(a.time))+' · '+E(statusName[a.status])+(a.exam?' · 모의고사':'')+'</summary>'+
-    '<pre>'+E(draftText(q,a.answer,a.prelude))+'</pre><p>'+E(a.reason)+'</p>'+
+    '<pre>'+E(draftText(q,a.answer,a.prelude))+'</pre><p>'+formulaText(a.reason)+'</p>'+
     (a.status==='review'?'<details><summary>채점 기준과 예시로 검토</summary><pre>'+E(answerText(q))+'</pre>'+essayRubric(q,'archive',i)+'</details>':'')+'</details>'
   ).join('');
   dialog('내 제출 기록',body||'<p>아직 제출한 답안이 없습니다.</p>');
