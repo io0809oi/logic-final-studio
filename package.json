@@ -1,0 +1,8 @@
+{
+  "name": "logic-study-studio",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node test-proof.cjs && node tree-tests.cjs && node tree-bank-audit.cjs && node check-bank.cjs"
+  }
+}
