@@ -77,22 +77,18 @@ globalThis.TreeTutor = (() => {
   function illustrate(q,escape) {
     const example=globalThis.TREE_EXAMPLES?.[q.id];if(!example)return '';
     const phases=q.treeTask==='classification'?{positive:'문장 자체',negative:'문장의 부정'}:{main:'예시 나무'};
-    function drawing(board,id) {
-      const b=board.branches[id-1],rows=b.rows.map(i=>{
-        const r=board.rows[i-1],step=r.rule==='eq'?b.steps.find(s=>s.rule==='eq'&&s.before+1===r.id):null;
-        const cite=r.source?r.source+(step?.other?', '+step.other:'')+' · '+(Tree.ruleLabels[r.rule]||'').split(' · ')[0]:'SM';
-        return '<div class="tt-line"><span class="tt-no">'+i+'</span><span class="tt-formula">'+escape(Logic.print(r.ast))+'</span><span class="tt-cite">'+escape(cite)+'</span></div>';
-      }).join('');
-      const end=b.children.length?'':b.state==='closed'?'× 닫힘 ('+b.closure.join(', ')+')':b.state==='witness'?'○ 모델 검증':b.state==='open'?'○ 열림':'전개 중';
-      return '<div class="tt-node"><div class="tt-segment">'+rows+(end?'<span class="tt-leaf '+b.state+'">'+end+'</span>':'')+'</div>'+(b.children.length?'<div class="tt-fork">'+b.children.map(k=>'<div class="tt-arm">'+drawing(board,k)+'</div>').join('')+'</div>':'')+'</div>';
-    }
     return Object.entries(example.docs).map(([phase,doc])=>{
       const board=Tree.replay(q,phase,doc);
-      const interpretations=board.branches.filter(b=>b.model).map(b=>'<p><strong>가지 '+b.id+'의 모델</strong>　'+escape(Logic.modelText(b.model))+'</p>').join('');
+      function modelText(branch,model){
+        const sig=Tree.scope(board,branch).sig;
+        if(!sig.predicates.size||sig.constants.size||sig.functions.size||[...sig.predicates.values()].some(arity=>arity>0))return Logic.modelText(model);
+        return [...sig.predicates.keys()].sort().map(name=>name+' = '+(model.predicates[name]?.length?'T':'F')).join(', ');
+      }
+      const interpretations=board.branches.filter(b=>b.model).map(b=>'<p><strong>가지 '+b.id+'의 모델</strong>　'+escape(modelText(b.id,b.model))+'</p>').join('');
       const pending=board.branches.some(b=>!b.children.length&&b.state==='working');
       const note=q.treeTask==='infinite'&&example.choice==='yes'?'새로 얻은 항으로 같은 보편문을 다시 예화한 지점까지 펼쳤습니다.':pending?'열린 가지 하나가 판정의 근거를 제공합니다. 그림에는 그 가지를 확인한 시점까지의 전개가 담겨 있습니다.':'';
-      const steps=doc.actions.map(a=>'<li>가지 '+a.branch+' · '+escape(a.kind==='expand'?a.row+'행 '+Tree.ruleLabels[a.rule]+(a.other?' ('+a.other+'행 교체)':'')+(a.term?' ['+a.term+']':'')+' → '+a.groups.map(g=>g.join(' ; ')).join('　│　'):a.kind==='close'?[a.row,a.other].filter(Boolean).join(', ')+'행으로 닫기':a.kind==='model'?Logic.modelText(a.model):'열린 가지로 표시')+'</li>').join('');
-      return '<section class="tt-example"><h4>'+phases[phase]+'</h4>'+(note?'<p>'+note+'</p>':'')+'<div class="tt-canvas" role="region" tabindex="0" aria-label="예시 진리나무">'+drawing(board,1)+'</div>'+interpretations+'<details><summary>분해 순서 '+doc.actions.length+'단계</summary><ol>'+steps+'</ol></details></section>';
+      const steps=doc.actions.map(a=>'<li>가지 '+a.branch+' · '+escape(a.kind==='expand'?a.row+'행 '+Tree.ruleLabels[a.rule]+(a.other?' ('+a.other+'행 교체)':'')+(a.term?' ['+a.term+']':'')+' → '+a.groups.map(g=>g.join(' ; ')).join('　│　'):a.kind==='close'?[a.row,a.other].filter(Boolean).join(', ')+'행으로 닫기':a.kind==='model'?modelText(a.branch,a.model):'열린 가지로 표시')+'</li>').join('');
+      return '<section class="tt-example"><h4>'+phases[phase]+'</h4>'+(note?'<p>'+note+'</p>':'')+'<div class="tree-scroll" role="region" tabindex="0" aria-label="예시 진리나무">'+Tree.exampleDiagram(board,q,phase)+'</div>'+interpretations+'<details><summary>분해 순서 '+doc.actions.length+'단계</summary><ol>'+steps+'</ol></details></section>';
     }).join('');
   }
   return {rules,hint,next,illustrate};

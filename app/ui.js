@@ -72,6 +72,8 @@ function enterRoom(mode,options,requested){
   if(state.exam)return;
   if(mode!=='tree'&&location.hash==='#tree'){const url=new URL(location.href);url.hash='';history.replaceState(null,'',url.href);}
   rememberRoom();accrue();const pref=roomPrefs.views[mode]||{};
+  if(mode==='tree')roomListOpen=true;
+  else if(roomMode==='tree'&&innerWidth<=800)roomListOpen=false;
   roomMode=mode;page='study';side=false;
   filter={...(options===undefined?pref.filters:options)};
   roomScroll=options===undefined?Number(pref.scroll)||0:0;
@@ -156,13 +158,22 @@ function hintText(q,n,d){
 }
 function rightPane(q){
   const d=getD(q.id), prior=state.attempts.some(a=>a.id===q.id);
+  if(q.kind==='tree'){
+    const hint=hintShown?'<div class="hintstep"><small>힌트 '+hintShown+' / 3</small><p>'+formulaText(hintText(q,hintShown,d))+'</p></div>':'';
+    const worked=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p>'+TreeTutor.illustrate(q,E)+'</section>':'';
+    return '<div class="help-actions tree-help-actions"><button type="button" id="treeHint" data-act="'+(hintShown>=3?'hidehints':'hint')+'">'+(hintShown>=3?'힌트 접기':'☼ 다음 단계 힌트')+'</button>'+
+      '<button type="button" id="treeSolution" data-act="solution" aria-expanded="'+solutionOpen+'">'+(solutionOpen?'예시 풀이 접기':'예시 풀이 보기 ↗')+'</button>'+
+      '<button type="button" id="treeNext" data-act="treenext" '+(roomQuestions().filter(x=>x.id!==current).length?'':'disabled')+'>다음 문제 →</button></div>'+
+      '<div id="treeHelp" aria-live="polite">'+hint+worked+'</div>'+
+      '<details class="tree-more-tools"><summary>나의 학습 기록</summary>'+button('bookmark',state.bookmarks.includes(q.id)?'즐겨찾기 해제':'즐겨찾기 추가','textbtn',q.id,'star')+(prior?button('prior','내 제출 기록','textbtn',q.id):'<span>아직 제출한 답안이 없습니다.</span>')+'</details>';
+  }
   const controls='<div class="practice-toolbar help-actions">'+
     (hintShown<3?button('hint',hintShown?'다음 힌트 ('+(hintShown+1)+'/3)':'힌트 보기','textbtn','','bulb'):'')+
     (hintShown?button('hidehints','힌트 접기','textbtn'):'')+
     button('solution',solutionOpen?'예시 풀이 접기':'예시 풀이 보기','textbtn')+
     (prior?button('prior','내 제출 기록','textbtn',q.id):'')+'</div>';
   const hints=Array.from({length:hintShown},(_,i)=>'<div class="hintstep"><small>힌트 '+(i+1)+'</small><p>'+formulaText(hintText(q,i+1,d))+'</p></div>').join('');
-  const solution=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p>'+(q.kind==='tree'?TreeTutor.illustrate(q,E):'')+'</section>':'';
+  const solution=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p></section>':'';
   return controls+hints+solution;
 }
 function relevantRules(q){
@@ -179,16 +190,38 @@ function editorBody(q,exam){
     (showNotation?predicateNote():'')+keyboard+'<div class="submitrow"><small>Ctrl + Enter로 제출</small>'+button('submit',exam?'답안 기록':q.kind==='essay'?'채점 기준으로 검토':'답안 제출','primary')+'</div>';
 }
 function predicateNote(){return '<p class="predicate-note" id="predicate-help">술어는 <code>Lab</code>처럼 이어 씁니다. 괄호와 쉼표를 사용해 입력해도 같은 답으로 채점합니다.</p>';}
+function relatedMaterial(q){
+  const suffix=q.source.match(/사진 (\d\d):(\d\d):(\d\d)/),files=globalThis.MATERIALS||[];
+  return suffix?files.find(f=>f.key===suffix.slice(1).join('')):files.filter(f=>f.type==='pdf'&&String(f.unit)===String(q.unit)).sort((a,b)=>Number(a.title.includes('해답'))-Number(b.title.includes('해답')))[0];
+}
+function treeProblem(q,exam,waiting){
+  const task=q.treeTask||'validity', ps=q.premises||[];
+  const statement=task==='validity'?ps.join(', ')+'　∴　'+q.goal:
+    task==='equivalence'?[...ps,q.goal].join('　/　'):ps.length?ps.join(', '):q.goal;
+  const setup={validity:'전제들과 결론의 부정',classification:'문장 자체 또는 그 부정',consistency:'주어진 문장 전체',equivalence:'두 문장의 쌍조건문을 부정한 식',infinite:'문제에 주어진 문장'};
+  const file=exam?null:relatedMaterial(q),qs=exam?[]:roomQuestions(),index=qs.findIndex(x=>x.id===q.id);
+  const key=typeof q.notation==='string'&&q.prompt.endsWith(q.notation)?q.notation:'';
+  const prompt=key?q.prompt.slice(0,-key.length).trim():q.prompt;
+  const source=exam?'':file?'<button type="button" class="text-btn" id="treeSource" data-act="file" data-val="'+E(file.key)+'">'+E(q.source)+(file.title.includes('해답')?' · 해답 포함':'')+' ↗</button>':'<small id="treeSource">'+E(q.source)+'</small>';
+  return '<article class="panel problem tree-problem"><div class="exercise-top"><div><span class="pill" id="treeKind">'+E(Workshop.treeTasks[task])+'</span>'+
+    (exam||index<0?'':'<span class="exercise-number" id="treeNumber">'+(index+1)+' / '+qs.length+'</span>')+'</div>'+
+    (exam?'':'<button type="button" class="text-btn" id="treeReset" data-act="resetask">↻ 다시 풀기</button>')+'</div>'+
+    '<h2 id="treeTitle">'+E(exam?'진리나무':q.title)+'</h2><div class="goal-card"><small class="question" id="treeQuestion">'+formulaText(prompt)+'</small>'+
+    (waiting?'':'<div class="formula" id="treeStatement">'+formulaText(statement)+'</div>')+
+    (!exam&&!waiting?'<p id="treeSetup">시작 집합 · '+E(setup[task])+'</p>':'')+source+
+    (key?'<details class="notation question-key"><summary>기호 사전</summary><p>'+formulaText(key)+'</p></details>':'')+
+    '</div></article><section class="panel writearea tree-writearea">'+editorBody(q,exam)+'</section><div id="feedback" aria-live="polite"></div>';
+}
 function problem(q,exam){
   q=workingQuestion(q,getD(q.id));
   let extra='';
   const waiting=q.translationPrelude&&!getD(q.id).preCommitted;
-  const premiseName=q.treeTask==='equivalence'?'문장':q.treeTask==='consistency'||q.treeTask==='infinite'?'시작 문장':'전제';
-  if(!waiting&&(q.kind==='proof'||q.kind==='tree'))extra='<div class="argument">'+(q.premises||[]).map((p,i)=>'<div><small>'+premiseName+' '+(i+1)+'</small><code>'+formulaText(p)+'</code></div>').join('')+(q.goal?'<div class="goal"><small>'+(q.treeTask==='equivalence'?'문장 2':q.treeTask==='classification'?'대상 문장':q.treeTask==='infinite'?'대상 식':'목표')+'</small><code>'+formulaText(q.goal)+'</code></div>':'')+'</div>';
+  if(q.kind==='tree')return treeProblem(q,exam,waiting);
+  if(!waiting&&q.kind==='proof')extra='<div class="argument">'+(q.premises||[]).map((p,i)=>'<div><small>전제 '+(i+1)+'</small><code>'+formulaText(p)+'</code></div>').join('')+(q.goal?'<div class="goal"><small>목표</small><code>'+formulaText(q.goal)+'</code></div>':'')+'</div>';
   const hasKey=typeof q.notation==='string'&&q.notation.length>0&&q.prompt.endsWith(q.notation);
   const task=hasKey?q.prompt.slice(0,-q.notation.length).trim():q.prompt;
   const key=hasKey?'<details class="notation question-key"><summary>기호 사전</summary><p>'+formulaText(q.notation)+'</p></details>':'';
-  return '<article class="panel problem"><div class="problemmeta">'+label(q)+(q.kind==='tree'?tag(Workshop.treeTasks[q.treeTask||'validity']):'')+'<span class="spacer"></span>'+
+  return '<article class="panel problem"><div class="problemmeta">'+label(q)+'<span class="spacer"></span>'+
     (exam?'':button('resetask','다시 풀기','textbtn')+iconbtn('bookmark','즐겨찾기 전환','star',q.id))+
     '</div><h2>'+E(exam?kind(q):q.title)+'</h2><p class="question">'+formulaText(task)+'</p>'+key+extra+
     (exam?'':'<details class="problemfoot"><summary>'+E(unit(q))+' · 출처</summary><span>'+E(q.source)+'</span></details>')+
@@ -212,7 +245,7 @@ function attachEditor(q,exam){
     const before=d.value?.docs?.[d.value.phase],after=v.docs?.[v.phase];
     const newStep=!exam&&q.kind==='tree'&&hintShown&&(d.value?.phase!==v.phase||before?.selected!==after?.selected||before?.actions?.length!==after?.actions?.length||!!before?.initial!==!!after?.initial);
     d.value=v;persist();
-    if(newStep&&$('#helper'))$('#helper').innerHTML=rightPane(q);
+    if(newStep&&$('#helper')){hintShown=0;$('#helper').innerHTML=rightPane(q);}
   };
   if(q.kind==='proof'||q.kind==='tree'){
     const host=$('#editor');(q.kind==='proof'?Proof:Tree).mount(host,workingQuestion(q,d),{exam,draft:d.value,onDraft:changed,onScaffold:()=>{if(!exam){d.hints=Math.max(d.hints,3);persist();}},onMistake:reason=>{if(exam)return;d.mistakes=[...(d.mistakes||[]),{reason:String(reason),time:Date.now()}].slice(-24);persist();},onGrade:g=>{if(exam){toast('답안을 기록했습니다.');return;}if(g.status==='blank'){toast(g.reason);return;}record(q,assessFull(q,d,g));}});
@@ -231,7 +264,7 @@ function practicePaging(qs){
 }
 function renderStudy(keepNavigation=false){
   const q=qBy(current),qs=roomQuestions();
-  const paging=q?'<div class="practice-paging">'+practicePaging(qs)+'</div>':'';
+  const paging=q&&q.kind!=='tree'?'<div class="practice-paging">'+practicePaging(qs)+'</div>':'';
   const editor=q?problem(q,false)+'<section class="practice-help" id="helper" aria-label="선택형 도움말">'+rightPane(q)+'</section>'+paging:'';
   const html=Workshop.frame({mode:roomMode,filters:filter,bank:all,state,qs,done:Workshop.completion(state),current,editor,listOpen:roomListOpen,saveOK},{E,ico,button,options:pickOpts,originNames});
   if(keepNavigation&&$('.studio-frame')){
@@ -251,10 +284,10 @@ function renderStudy(keepNavigation=false){
   const extra=$('.extra-filters');extra.ontoggle=()=>{if(extra.isConnected){filter.extra=extra.open;rememberRoom();}};
   if(!q)return;
   attachEditor(q,false);drawFeedback();stars();
-  const suffix=q.source.match(/사진 (\d\d):(\d\d):(\d\d)/);
-  const files=globalThis.MATERIALS||[];
-  const matched=suffix?files.find(f=>f.key===suffix.slice(1).join('')):files.filter(f=>f.type==='pdf'&&String(f.unit)===String(q.unit)).sort((a,b)=>Number(a.title.includes('해답'))-Number(b.title.includes('해답')))[0];
-  if(matched)document.querySelector('.problemfoot')?.insertAdjacentHTML('beforeend',' '+button('file',suffix?'후기 사진':matched.title.includes('해답')?'프린트 열기 (해답 포함)':'관련 프린트','textbtn',matched.key));
+  if(q.kind!=='tree'){
+    const matched=relatedMaterial(q);
+    if(matched)document.querySelector('.problemfoot')?.insertAdjacentHTML('beforeend',' '+button('file',matched.type==='png'?'후기 사진':matched.title.includes('해답')?'프린트 열기 (해답 포함)':'관련 프린트','textbtn',matched.key));
+  }
 }
 function filterRoom(key,value){
   if(key){filter.extra=!!$('.extra-filters')?.open;filter[key]=value;}else filter={};
@@ -270,7 +303,7 @@ function updateProgress(){
   const qs=roomQuestions();
   $('.practice-items').innerHTML=Workshop.questionList(qs,current,done,{E,ico,button});
   $('.practice-list > summary span').innerHTML=qs.length+'문제 '+ico('drop',13);
-  $('.practice-paging').innerHTML=practicePaging(qs);
+  if($('.practice-paging'))$('.practice-paging').innerHTML=practicePaging(qs);
   $('#helper').innerHTML=rightPane(qBy(current));
 }
 function submit(){
@@ -297,7 +330,7 @@ function drawFeedback(){
   el.innerHTML='<div class="feedback '+(g.status==='correct'?'success':'')+'"><div class="sectiontitle"><h3>'+E(statusName[g.status])+'</h3>'+
     tag(g.status==='review'?'자기 검토':Math.round(g.fraction*100)+'%')+'</div><p>'+formulaText(g.reason)+'</p>'+
     (g.status==='review'?button('reviewcriteria','채점 기준과 예시로 검토','secondary'):'')+
-    '<div class="actionline">'+button('next','다음 추천 문제','primary')+button('similar','비슷한 문제','secondary')+'</div></div>';
+    (q.kind==='tree'?'':'<div class="actionline">'+button('next','다음 추천 문제','primary')+button('similar','비슷한 문제','secondary')+'</div>')+'</div>';
   if(g.pos!=null&&$('#answer')){$('#answer').focus();$('#answer').setSelectionRange(g.pos,g.pos+1);}
 }
 function answerText(q){
@@ -319,7 +352,7 @@ function answerText(q){
   if(explanation)parts.push(explanation);
   return parts.join('\n\n');
 }
-function stars(){document.querySelectorAll('button[data-act=bookmark]').forEach(b=>{const active=state.bookmarks.includes(b.dataset.val);b.classList.toggle('marked',active);b.setAttribute('aria-pressed',String(active));});}
+function stars(){document.querySelectorAll('button[data-act=bookmark]').forEach(b=>{const active=state.bookmarks.includes(b.dataset.val);b.classList.toggle('marked',active);b.setAttribute('aria-pressed',String(active));if(b.closest('.tree-more-tools'))b.innerHTML=ico('star')+(active?'즐겨찾기 해제':'즐겨찾기 추가');});}
 function report(){
   const stats=Object.entries(Study.groups).map(([k,t])=>[k,t,Study.unitProgress(state,all.filter(q=>q.unit==k))]).filter(([k])=>all.some(q=>q.unit==k));
   const concepts=[...new Set(all.map(q=>q.concept))].map(c=>[c,Study.progress(state,all.filter(q=>q.concept===c))]).filter(x=>x[1].rows.length).sort((a,b)=>a[1].score-b[1].score);
@@ -474,6 +507,10 @@ document.addEventListener('click',ev=>{
   if(a==='wclear')filterRoom();
   if(a==='wlevel')filterRoom('level',v);
   if(a==='wstep'){const qs=roomQuestions(),i=qs.findIndex(q=>q.id===current),n=Number(v);const next=qs[i<0?0:i+n];if(next)study(next.id);}
+  if(a==='treenext'&&page==='study'&&!state.exam){
+    const qs=roomQuestions(),i=qs.findIndex(q=>q.id===current);
+    if(qs.length)study(qs[(i+1)%qs.length].id);
+  }
   if(a==='historyset'){filter.set=v;limit=24;render();}
   if(a==='menu'){side=!side;document.querySelector('.sidebar')?.classList.toggle('open',side);if(side){const scr=document.createElement('button');scr.className='scrim';scr.dataset.act='menu';scr.setAttribute('aria-label','메뉴 닫기');$('.frame').append(scr);}else document.querySelectorAll('.scrim').forEach(el=>el.remove());}
   if(a==='theme'){state.theme=state.theme==='light'?'dark':'light';document.documentElement.dataset.theme=state.theme;persist();const title=state.theme==='light'?'다크 모드':'라이트 모드';b.innerHTML=ico(state.theme==='light'?'moon':'sun')+(b.closest('.studio-tools')?title:'');b.setAttribute('aria-label',title);b.title=title;}
@@ -491,6 +528,7 @@ document.addEventListener('click',ev=>{
     const d=getD(current);if(a==='hint'){hintShown=Math.min(3,hintShown+1);d.hints=Math.max(d.hints,hintShown);}
     if(a==='hidehints')hintShown=0;
     if(a==='solution'){solutionOpen=!solutionOpen;if(solutionOpen)d.hints=4;}
+    if(qBy(current).kind==='tree'){if(a==='hint')solutionOpen=false;if(a==='solution')hintShown=0;}
     persist();$('#helper').innerHTML=rightPane(qBy(current));
   }
   if(a==='prior'&&current&&!state.exam)pastAnswers(qBy(current));
@@ -544,7 +582,7 @@ document.addEventListener('input',ev=>{
 document.addEventListener('compositionend',ev=>{if(ev.target.id==='qsearch'&&page==='study'&&filter.search!==ev.target.value)filterRoom('search',ev.target.value);});
 document.addEventListener('keydown',ev=>{
   if(page!=='study'||state.exam||$('#dialog').open||ev.altKey||ev.ctrlKey||ev.metaKey)return;
-  if(ev.key==='/'&&!ev.target.closest('input,textarea,select,[contenteditable=true]')){ev.preventDefault();roomListOpen=true;$('.practice-list').open=true;$('#qsearch').focus();return;}
+  if(ev.key==='/'&&!ev.target.closest('input,textarea,select,[contenteditable=true]')){ev.preventDefault();roomListOpen=true;$('.practice-list').open=true;const search=$('#qsearch'),extra=search.closest('details.extra-filters');if(extra)extra.open=true;search.focus();return;}
   const active=ev.target.closest('.method-tabs button,.practice-items .practice-item');if(!active)return;
   const set=[...active.parentElement.querySelectorAll('button')],index=set.indexOf(active),keys={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1};
   const next=ev.key==='Home'?0:ev.key==='End'?set.length-1:keys[ev.key]!==undefined?(index+keys[ev.key]+set.length)%set.length:-1;

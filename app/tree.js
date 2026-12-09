@@ -376,17 +376,93 @@
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const option = (value,label,selected) => '<option value="'+esc(value)+'"'+(String(value)===String(selected)?' selected':'')+'>'+esc(label)+'</option>';
-  const button = (act,label,style='') => '<button type="button" data-tt-act="'+act+'" class="tt-btn '+style+'">'+esc(label)+'</button>';
-  const selector = (field,label,options) => '<label class="tt-label"><span>'+esc(label)+'</span><select data-tt-field="'+field+'">'+options+'</select></label>';
-  const input = (field,label,value='',placeholder='') => '<label class="tt-label"><span>'+esc(label)+'</span><input type="text" autocomplete="off" spellcheck="false" data-tt-field="'+field+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"></label>';
-  const toolbar = '<div class="tt-keyboard" aria-label="논리 기호 키보드">'+['∀','∃','~','&','∨','→','⇔','=','≠','(',')'].map(k=>'<button type="button" data-tt-key="'+esc(k)+'" aria-label="'+esc(k)+' 삽입">'+esc(k)+'</button>').join('')+'</div>';
   const tabNames={positive:'문장 S',negative:'부정 ~S',main:'진리나무'};
-  const stateNames={working:'작성 중',closed:'× 닫힘',open:'○ 열림',witness:'○ 모델 검증'};
+  const originalSigns={and:'&',nor:'~v',nimp:'~->',nn:'~~',nand:'~&',or:'v',imp:'->',iff:'<->',niff:'~<->'};
+  const ruleSign=k=>originalSigns[k]||(ruleLabels[k]||k).split(' · ')[0];
   function emptyModel(size) {
     return {domain:Array.from({length:size},(_,i)=>String(i+1)),constants:{},functions:{},predicates:{}};
   }
+  function hasModelAnswer(q,choice) {
+    const mode=q.treeTask||'validity';
+    return (mode==='validity'&&choice==='invalid')||(mode==='equivalence'&&choice==='different')||
+      (mode==='consistency'&&choice==='consistent')||(mode==='classification'&&choice==='contingent');
+  }
+  function rootLabels(board,q,phase) {
+    const labeled=new Map();if(!q)return labeled;
+    const mode=q.treeTask||'validity',items=roots(q,phase).map((f,i)=>({
+      f,tag:mode==='validity'?(i===(q.premises||[]).length?'~C':'P'+(i+1)):mode==='classification'?(phase==='negative'?'~S':'S'):mode==='equivalence'?'~(S⇔T)':'SM'
+    }));
+    for(const r of board.rows){
+      if(r.source!=null)break;
+      const i=items.findIndex(it=>L().same(it.f,r.ast));
+      if(i>=0)labeled.set(r.id,items.splice(i,1)[0].tag);
+    }
+    return labeled;
+  }
+  function diagram(board,selected=null,q=null,phase='main') {
+    const labels=rootLabels(board,q,phase);
+    function node(id){
+      const b=board.branches[id-1],leaf=!b.children.length;
+      const lines=b.rows.map(i=>{
+        const r=board.rows[i-1],reason=r.source ? r.source+', '+ruleSign(r.rule) : labels.get(i)||'SM';
+        return '<div class="tree-formula"><span>'+i+'</span><b>'+esc(L().print(r.ast))+'</b><small>'+esc(reason)+'</small></div>';
+      }).join('');
+      let tag='';
+      if(leaf){
+        const state=b.state==='closed'?'× 닫힘 ('+b.closure.join(',')+')':b.state==='open'||b.state==='witness'?'○ 열림':selected===null?'미완성':'계속 분해';
+        const label='가지 '+id+' · '+state;
+        tag=selected===null?'<div class="branch-tag">'+esc(label)+'</div>':'<button type="button" class="branch-tag" data-branch="'+id+'" aria-pressed="'+(selected===id)+'">'+esc(label)+'</button>';
+      }
+      return '<div class="tree-node"><div class="tree-segment'+(leaf&&selected===id?' tree-selected':'')+'">'+lines+tag+'</div>'+(leaf?'':'<div class="tree-children">'+b.children.map(node).join('')+'</div>')+'</div>';
+    }
+    return board?.branches?.length?node(1):'';
+  }
+  function sampleDiagram(board,q,phase) {return diagram(board,null,q,phase);}
+  function propositional(sig) {
+    return !sig.constants.size&&!sig.functions.size&&[...sig.predicates.values()].every(n=>n===0);
+  }
+  function submittedTree(q,draft) {
+    if(!draft?.docs||!hasModelAnswer(q,draft.choice)) return {draft,error:''};
+    const docs={...draft.docs};
+    const errors=[];let missingTruth=false;
+    for(const [phase,part] of Object.entries(docs)) {
+      if(!part.initial)continue;
+      // A model from an older editor may already be a recorded step. Replace
+      // that certificate only after the learner starts editing it in this UI.
+      const edits=part.buffer?.editedModels||{};
+      const actions=(part.actions||[]).filter(a=>a.kind!=='model'||!edits[a.branch]);
+      const local={...part,actions:actions.slice()};
+      const b=replay(q,phase,local);
+      let err='';
+      for(const [id,m] of Object.entries(part.buffer?.models||{})) {
+        const branch=b.branches[Number(id)-1];
+        if(!branch||branch.children.length||branch.state==='closed'||branch.state==='witness'||!m)continue;
+        const ctx=scope(b,branch.id);
+        try{
+          if(part.sheetVersion&&propositional(ctx.sig)&&branch.state==='working')fail('완전히 분해된 열린 가지를 먼저 ○로 표시하세요.');
+          for(const [symbol,n] of ctx.sig.predicates) if(n===0&&!Object.hasOwn(m.predicates||{},symbol))fail(symbol+'의 진리값을 선택하세요.');
+          const a={kind:'model',branch:branch.id,model:m};
+          perform(b,a);local.actions.push(a);
+        }catch(e){if(!err||Number(id)===part.selected)err=e.message;}
+      }
+      const state=verdict(b);
+      if(!state.witness){
+        if(err)errors.push(err);
+        if(part.sheetVersion&&!part.preWorksheetEvidence&&state.open&&propositional(signature(b.rows.map(r=>r.ast))))missingTruth=true;
+      }
+      docs[phase]=local;
+    }
+    return {draft:{...draft,docs},error:errors[0]||'',missingTruth};
+  }
   function assess(q,draft) {
-    try {return grade(q,draft);}
+    try {
+      const prepared=submittedTree(q,draft),result=grade(q,prepared.draft);
+      if(prepared.missingTruth&&result.status==='correct') {
+        return {status:'partial',fraction:.75,reason:prepared.error||'열린 가지의 진리값을 확인하세요. 두 나무로 우연성을 보일 때는 각 나무에서 한 가지씩 진리값을 입력합니다.'};
+      }
+      if(prepared.error && result.status!=='correct')result.reason='모델 · '+prepared.error+' '+result.reason;
+      return result;
+    }
     catch(e) {return {status:'review',fraction:0,reason:'저장된 나무를 다시 검증할 수 없습니다. '+e.message};}
   }
   function describe(draft) {
@@ -399,11 +475,13 @@
       out.push((tabNames[phase]||'진리나무')+' 시작식 '+initial.join(', '));
       const count=kind=>acts.filter(a=>a.kind===kind).length;
       out.push('분해 '+count('expand')+'회 · 분기 '+acts.filter(a=>a.groups?.length===2).length+'회 · 닫힌 가지 '+count('close')+'개 · 열린 표시 '+count('open')+'개');
-      for(const a of acts.filter(a=>a.kind==='model')) {
-        const m=a.model,k=Object.entries(m.constants||{}).map(([n,v])=>n+'='+v);
+      const models=new Map(acts.filter(a=>a.kind==='model').map(a=>[String(a.branch),a.model]));
+      for(const [id,m] of Object.entries(doc.buffer?.models||{}))if(!models.has(id)||doc.buffer?.editedModels?.[id])models.set(id,m);
+      for(const [branch,m] of models) {
+        const k=Object.entries(m.constants||{}).map(([n,v])=>n+'='+v);
         const p=Object.entries(m.predicates||{}).map(([n,ts])=>n+'={'+ts.map(t=>t.length?'⟨'+t.join(',')+'⟩':'참').join(', ')+'}');
         const f=Object.entries(m.functions||{}).map(([n,t])=>n+'={'+Object.entries(t).map(([i,v])=>i+'↦'+v).join(', ')+'}');
-        out.push('가지 '+a.branch+' 모델 · D={'+m.domain.join(',')+'} · '+[...k,...p,...f].join(', '));
+        out.push('가지 '+branch+' 모델 · D={'+m.domain.join(',')+'} · '+[...k,...p,...f].join(', '));
       }
     }
     const answers={valid:'타당함',invalid:'타당하지 않음',true:'필연적 참',false:'필연적 거짓',contingent:'우연적 참',consistent:'일관적',inconsistent:'비일관적',equivalent:'동치',different:'동치가 아님',yes:'무한히 자람',no:'유한하게 종료'};
@@ -412,411 +490,289 @@
     return out.join('\n');
   }
   function mount(container,q,opts={}) {
-    const mode=q.treeTask||'validity', phases=mode==='classification'?['positive','negative']:['main'];
+    const mode=q.treeTask||'validity',phases=mode==='classification'?['positive','negative']:['main'];
     const d=JSON.parse(JSON.stringify(opts.draft||{}));
-    if(!d.docs || typeof d.docs!=='object') d.docs={};
-    if(!phases.includes(d.phase)) d.phase=phases[0];
-    d.choice=d.choice||'';
-    let notice='',tone='',activeField='',board=null,ctx=null,initialLabels=new Map();
-    const doc=()=>d.docs[d.phase];
-    function prepare() {
-      for(const p of phases) {
-        const expected=roots(q,p);
-        if(!d.docs[p]) d.docs[p]={actions:[]};
-        const part=d.docs[p];
-        if(!Array.isArray(part.actions)) part.actions=[];
-        if(!part.buffer) part.buffer={};
-        if(!part.buffer.roots) part.buffer.roots=expected.map(()=>'');
-        if(!part.directRowsVersion) {
-          for(const buffer of [part.buffer,...Object.values(part.buffer.branchInputs||{})]) {
-            if(buffer.shape==='linear'&&buffer.right){buffer.parkedRight=buffer.right;buffer.right='';}
-          }
-          part.directRowsVersion=1;
+    d.docs??={};d.choice??='';if(!phases.includes(d.phase))d.phase=phases[0];
+    const $=id=>container.querySelector('#'+id),current=()=>d.docs[d.phase];
+    const changed=()=>opts.onDraft?.(JSON.parse(JSON.stringify(d)));
+    const choices={classification:[['true','필연적 참'],['false','필연적 거짓'],['contingent','우연적 참']],infinite:[['yes','무한히 자람'],['no','유한하게 종료']],consistency:[['consistent','일관적'],['inconsistent','비일관적']],equivalence:[['equivalent','동치'],['different','동치가 아님']],validity:[['valid','타당함'],['invalid','타당하지 않음']]};
+    let board=null,ctx=null,modelBranch=null,message='',messageType='',quickOpen=false;
+    const fields=['row','rule','left','right','term','other','closeRefs','closeRow','closeOther','shape','parkedRight'];
+    function migrateFields(buf,previous){
+      if(previous && buf.shape==='linear' && buf.right){
+        buf.parkedRight=buf.parkedRight||buf.right;buf.right='';
+      }
+      for(const k of ['left','right'])buf[k]=String(buf[k]||'').replace(/\r?\n/g,'; ');
+      if(buf.closeRefs===undefined)buf.closeRefs=[buf.closeRow,buf.closeOther].filter(Boolean).join(',');
+    }
+    function prepare(){
+      for(const phase of phases){
+        const part=d.docs[phase]??={actions:[]},expected=roots(q,phase);
+        part.actions??=[];part.buffer??={};part.buffer.roots??=expected.map(()=>'');part.selected=Number(part.selected)||1;
+        if(!part.sheetVersion){
+          part.preWorksheetEvidence=Boolean(part.initial&&part.actions.length);
+          migrateFields(part.buffer,!part.directRowsVersion);
+          for(const saved of Object.values(part.buffer.branchInputs||{}))migrateFields(saved,!part.directRowsVersion);
+          part.sheetVersion=1;
         }
-        part.selected=part.selected||1; part.tool=part.tool||'expand';
-        if(!opts.exam && !part.initial && !part.manualEntry && !part.buffer.roots.some(Boolean)) {
+        if(!opts.exam&&!part.initial&&!part.manualEntry&&!part.buffer.roots.some(Boolean)){
           part.initial=expected.map(L().print);part.autoStart=true;
         }
       }
     }
-    function save(){opts.onDraft?.(JSON.parse(JSON.stringify(d)));}
-    function alert(text,kind='ok'){notice=text;tone=kind;}
-    function formFocus() {
-      const active=document.activeElement;
-      if(container.contains(active)&&active.matches('input[type=text],textarea')) return active;
-      const field=container.querySelector('[data-tt-field="'+activeField+'"]');
-      if(field?.matches('input,textarea')) return field;
-      return container.querySelector('.tt-inline input[type=text],.tt-entry input[type=text],.tt-entry textarea');
+    function setMessage(text,error=false){
+      message=text;messageType=text?(error?'error':'success'):'';
+      if($('treeFeedback')){$('treeFeedback').textContent=text;$('treeFeedback').className='tree-feedback'+(messageType?' '+messageType:'');}
     }
-    const branchFields=['row','rule','shape','left','right','parkedRight','term','other','closeRow','closeOther'];
-    function selectBranch(id) {
-      const p=doc(),buf=p.buffer;
-      if(p.selected===id) return;
-      buf.branchInputs??={};
-      buf.branchInputs[p.selected]=Object.fromEntries(branchFields.map(k=>[k,buf[k]||'']));
-      for(const k of branchFields) buf[k]=buf.branchInputs[id]?.[k]||'';
+    function reportError(e){
+      if(!opts.exam)opts.onMistake?.(e.message);
+      setMessage(opts.exam?'현재 입력으로는 이 조작을 적용할 수 없습니다.':e.message,true);
+    }
+    function selectBranch(id){
+      const p=current(),buf=p.buffer;if(id===p.selected)return;
+      buf.branchInputs??={};buf.branchInputs[p.selected]=Object.fromEntries(fields.map(k=>[k,buf[k]||'']));
+      const prior=buf.branchInputs[id]||{};
+      for(const k of fields)buf[k]=prior[k]||'';
       p.selected=id;
-      save();
     }
-    function refreshBoard() {
-      board=replay(q,d.phase,doc());
-      if(!board) {ctx=null;return;}
-      const original=roots(q,d.phase).map((f,i)=>{
-        const tag=mode==='validity'?(i===(q.premises||[]).length?'~C':'P'+(i+1)):mode==='classification'?(d.phase==='negative'?'~S':'S'):mode==='equivalence'?'~(S⇔T)':'SM';
-        return {f,tag};
-      });
-      initialLabels=new Map();
-      for(const r of board.rows) {
-        if(r.source!=null) break;
-        const i=original.findIndex(item=>L().same(r.ast,item.f));
-        if(i>=0) initialLabels.set(r.id,original.splice(i,1)[0].tag);
-      }
-      let b=board.branches[doc().selected-1];
-      if(!b || b.children.length) {b=board.branches.find(x=>!x.children.length&&x.state==='working')||board.branches.find(x=>!x.children.length); selectBranch(b.id);}
-      ctx=scope(board,b.id);
+    function refresh(){
+      const p=current();board=replay(q,d.phase,p);ctx=null;
+      if(!board)return;
+      const leaves=board.branches.filter(b=>!b.children.length);
+      if(!leaves.some(b=>b.id===p.selected))selectBranch((leaves.find(b=>b.state==='working')||leaves[0]).id);
+      ctx=scope(board,p.selected);
     }
-    function availableRow(r) {
-      const kind=ruleFor(r.ast);
-      if(!kind) return false;
-      const steps=ctx.steps.filter(s=>s.row===r.id);
-      if(kind==='eq') return termKey(r.ast.a)!==termKey(r.ast.b);
-      if(kind==='all') return !steps.length||[...ctx.sig.terms.keys()].some(k=>!steps.some(s=>s.term===k));
-      return !steps.length;
+    function available(r){
+      const kind=ruleFor(r.ast);if(!kind)return false;
+      const prior=ctx.steps.filter(s=>s.row===r.id);
+      if(kind==='eq')return termKey(r.ast.a)!==termKey(r.ast.b);
+      if(kind==='all')return !prior.length||[...ctx.sig.terms.keys()].some(k=>!prior.some(s=>s.term===k));
+      return !prior.length;
     }
-    function workingTip(id) {
-      const b=board.branches[id-1];
-      if(!b.children.length) return b.state==='working'?id:null;
-      for(const k of b.children) {const found=workingTip(k);if(found) return found;}
-      return null;
+    function pathRow(r){
+      const used=ctx.steps.filter(s=>s.row===r.id),kind=ruleFor(r.ast);
+      const status=kind==='all'&&used.length?used.map(s=>s.term).join(', ')+' 사용':used.length?(kind==='eq'?'교체 '+used.length+'회':'✓ 분해 완료'):kind==='eq'?'동일성':kind?'미분해':'단순 문장';
+      return '<div class="tree-path-line"><span>'+r.id+'</span><span>'+esc(L().print(r.ast))+'</span><small>'+esc(status)+'</small></div>';
     }
-    function chart(id) {
-      const b=board.branches[id-1], selected=ctx.branch.id===id;
-      const locSteps=ctx.steps, visible=new Set(ctx.rows.map(r=>r.id));
-      const rows=b.rows.map(n=>{
-        const r=board.rows[n-1];
-        const used=visible.has(n)?locSteps.filter(s=>s.row===n):[];
-        let flag='';
-        if(r.ast.k==='all' && used.length) flag=used.map(s=>esc(s.term)).join(', ');
-        else if(used.length && r.ast.k!=='eq') flag='✓';
-        const from=r.source ? r.source+' · '+(ruleLabels[r.rule]||r.rule).split(' · ')[0] : initialLabels.get(n)||'시작';
-        const cells='<span class="tt-no">'+n+'</span><span class="tt-formula">'+esc(L().print(r.ast))+'</span><span class="tt-cite">'+esc(from)+'</span>'+(flag?'<span class="tt-used" title="선택한 가지 기준">'+flag+'</span>':'');
-        const p=doc(),buf=p.buffer;
-        const editing=ctx.branch.state==='working' && ['expand','close'].includes(p.tool);
-        const canSelect=editing&&visible.has(n) || (!visible.has(n)&&workingTip(b.id));
-        if(!canSelect) return '<div class="tt-line">'+cells+'</div>';
-        const fields=p.tool==='close'?[buf.closeRow,buf.closeOther]:[buf.row], chosen=fields.some(value=>Number(value)===n);
-        return '<button type="button" class="tt-line tt-line-pick" data-tt-row="'+n+'" data-tt-node="'+b.id+'" aria-label="'+n+'행 '+esc(L().print(r.ast))+' 선택" aria-pressed="'+(chosen&&visible.has(n))+'">'+cells+'</button>';
+    function rootForm(){
+      const buf=current().buffer;
+      const labels=buf.roots.map((v,i)=>{
+        const label=mode==='validity'?(i===(q.premises||[]).length?'결론 전체의 부정':'전제 '+(i+1)):mode==='classification'?tabNames[d.phase]:mode==='equivalence'?'두 문장 쌍조건문의 부정':'문장 '+(i+1);
+        return '<label>'+esc(label)+'<input data-tt-field="root'+i+'" value="'+esc(v)+'" autocomplete="off" spellcheck="false" required></label>';
       }).join('');
-      const end=b.children.length ? '' : '<button type="button" data-tt-branch="'+b.id+'" class="tt-leaf '+(selected?'selected ':'')+b.state+'" aria-pressed="'+selected+'">가지 '+b.id+' · '+stateNames[b.state]+(b.closure?' ('+b.closure.join(', ')+')':'')+'</button>';
-      const editor=selected&&!b.children.length?actionForm():'';
-      return '<div class="tt-node" data-tt-node-box="'+b.id+'"><div class="tt-segment '+(selected?'selected-branch':'')+'">'+rows+end+'</div>'+editor+(b.children.length?'<div class="tt-fork">'+b.children.map(k=>'<div class="tt-arm">'+chart(k)+'</div>').join('')+'</div>':'')+'</div>';
+      return '<form id="treeStartForm" class="tree-work"><h3>시작 문장 작성</h3>'+labels+'<button type="submit" id="treeStart" class="primary">시작식 확인 · 나무 시작</button>'+(!opts.exam?' <button type="button" class="tree-button" id="treeAutomatic">제시된 시작식 사용</button>':'')+'</form>';
     }
-    function entryForm() {
-      const part=doc(),buf=part.buffer;
-      return '<section class="tt-entry"><h4>시작 문장 작성</h4>'+
-        buf.roots.map((v,i)=>{
-          let label='문장 '+(i+1);
-          if(mode==='validity') label=i===(q.premises||[]).length?'결론 전체의 부정':'전제 '+(i+1);
-          if(mode==='classification') label=d.phase==='positive'?'문장 자체':'문장 전체의 부정';
-          if(mode==='equivalence') label='두 문장의 쌍조건문 전체의 부정';
-          return input('root'+i,label,v,'논리식 입력');
-        }).join('')+toolbar+'<div class="tt-entry-mode">'+button('start','시작식 확인 · 나무 시작','tt-primary')+(!opts.exam?button('autostart','제시된 시작식으로 그리기'):'')+'</div></section>';
+    function quickGuide(){
+      const guide=opts.exam?'<p>분해할 줄과 규칙을 고르고 입력하세요. 같은 가지의 문장은 세미콜론으로 구분합니다. 닫기에는 같은 가지의 행 번호를 입력합니다.</p>':'<ol><li>아래 나무에서 작업할 <b>끝 가지</b>를 선택하세요.</li><li>분해할 줄과 규칙을 고르고 분해 결과를 입력하세요. 같은 가지의 문장은 <code>A; B</code>처럼 세미콜론으로 구분합니다.</li><li>가지치기 규칙은 왼쪽·오른쪽을 모두 입력합니다. 예: <code>A → B</code>는 왼쪽 <code>~A</code>, 오른쪽 <code>B</code>입니다.</li><li>모순이 있으면 두 줄을 인용해 ×로 닫으세요. 더 분해할 문장도 모순도 없으면 ○로 표시하세요.</li><li>마지막으로 판정을 고르세요. 열린 가지가 있으면 진리값도 입력합니다.</li></ol><p>줄 번호는 나무 전체에서 고유합니다. ✓는 선택한 가지에서 분해를 마쳤다는 뜻입니다. 공통 줄을 한쪽 가지에서만 분해했다면 다른 쪽에서도 분해해야 합니다.</p>';
+      const manual=!opts.exam&&current().initial&&!current().actions.length?'<button type="button" id="treeManual" class="tree-button">시작식 직접 쓰기</button>':'';
+      const recover=current().buffer.parkedRight&&!current().buffer.right?'<button type="button" id="treeRecoverRight" class="tree-button">이전 오른쪽 가지 초안 복원</button>':'';
+      return '<details class="tree-quick"'+(quickOpen?' open':'')+'><summary>처음이라면 · 진리나무 입력 방법</summary>'+guide+manual+recover+'</details>';
     }
-    function rowOptions(selected,none='행 선택',rows=ctx.rows) {
-      return option('',none,selected)+rows.map(r=>option(r.id,r.id+'행  '+L().print(r.ast),selected)).join('');
+    function worksheet(){
+      const p=current(),buf=p.buffer,leaves=board.branches.filter(b=>!b.children.length),pending=ctx.rows.filter(available);
+      const locked=ctx.branch.state!=='working',disabled=locked||!pending.length?' disabled':'',closeDisabled=locked?' disabled':'';
+      const forms=ctx.rows.map(r=>option(r.id,r.id+'. '+L().print(r.ast),buf.other)).join('');
+      let extra='';
+      if(buf.rule==='all'||buf.rule==='ex')extra='<div class="tree-inputs tree-rule-extra"><label for="treeTerm">'+(buf.rule==='ex'?'새 이름':'대체할 이름 또는 닫힌 항')+'<input id="treeTerm" data-tt-field="term" autocomplete="off" spellcheck="false" value="'+esc(buf.term)+'" required'+disabled+'></label></div>';
+      if(buf.rule==='eq')extra='<div class="tree-inputs tree-rule-extra"><label for="treeOther">동일성으로 교체할 줄<select id="treeOther" data-tt-field="other" required'+disabled+'>'+option('','줄 선택',buf.other)+forms+'</select></label></div>';
+      const leafOptions=leaves.map(b=>option(b.id,'가지 '+b.id+' · '+(b.state==='closed'?'× 닫힘':b.state==='open'||b.state==='witness'?'○ 열림':'미완성'),p.selected)).join('');
+      const origRuleOrder=['and','nor','nimp','nn','nand','or','imp','iff','niff','all','ex','nex','nall','eq','stroke','nstroke'];
+      return '<div class="proof-heading"><h3>나의 진리나무</h3><span>SM = 집합의 원소 · × 닫힘 · ○ 열림</span></div><div id="treeCanvas" class="tree-scroll" aria-label="진리나무">'+diagram(board,p.selected,q,d.phase)+'</div>'+
+        '<div class="tree-work"><label for="treeBranch">작업할 끝 가지<select id="treeBranch">'+leafOptions+'</select></label><p class="tree-caption">아래 줄은 선택한 가지의 조상 줄을 포함합니다. 형제 가지의 줄은 사용할 수 없습니다.</p><div id="treePath" class="tree-path">'+ctx.rows.map(pathRow).join('')+'</div>'+
+        '<form id="treeExpand"><div class="tree-inputs"><label for="treeLine">분해할 줄<select id="treeLine" required'+disabled+'>'+option('','분해할 줄 선택',buf.row)+pending.map(r=>option(r.id,r.id+'. '+L().print(r.ast),buf.row)).join('')+'</select></label><label for="treeRule">분해 규칙<select id="treeRule" required'+disabled+'>'+option('','규칙 선택',buf.rule)+origRuleOrder.map(k=>option(k,ruleSign(k)+' · '+ruleLabels[k].split(' · ')[1],buf.rule)).join('')+'</select></label></div>'+extra+
+        '<div class="tree-inputs"><label for="treeLeft">같은 가지 / 왼쪽 가지<input id="treeLeft" placeholder="예: A; ~B" autocomplete="off" spellcheck="false" required value="'+esc(buf.left)+'"'+disabled+'></label><label for="treeRight">오른쪽 가지 · 가지치기일 때만<input id="treeRight" placeholder="예: ~A; B" autocomplete="off" spellcheck="false" value="'+esc(buf.right)+'"'+disabled+'></label></div><p class="tree-caption">~ &amp; v -&gt; &lt;-&gt; 및 ¬ ∧ ∨ → ↔ 사용 가능 · 문장 사이는 ;</p><button class="primary" type="submit"'+disabled+'>분해 확인 &amp; 추가 ↗</button></form>'+
+        '<form id="treeCloseForm" class="tree-close"><label for="treeCloseRefs">모순인 두 줄<input id="treeCloseRefs" placeholder="예: 2,7" autocomplete="off" required value="'+esc(buf.closeRefs)+'"'+closeDisabled+'></label><button class="tree-button" type="submit"'+closeDisabled+'>× 가지 닫기</button><button class="tree-button" type="button" id="treeOpen"'+closeDisabled+'>○ 열린 가지 표시</button></form><button class="secondary" type="button" id="treeUndo"'+(!p.actions.length?' disabled':'')+'>↶ 직전 작업 되돌리기</button></div>';
     }
-    function pathPanel() {
-      const statuses=ctx.rows.map(r=>{
-        const steps=ctx.steps.filter(s=>s.row===r.id), kind=ruleFor(r.ast);
-        let status='';
-        if(kind==='all'&&steps.length) status=steps.map(s=>s.term).join(', ')+' 사용';
-        else if(steps.length) status=kind==='eq'?'교체 '+steps.length+'회':'✓ 분해';
-        else if(!opts.exam) status=kind==='eq'?'동일성':kind?'미분해':'단순 문장';
-        return '<div class="tt-path-row"><span class="tt-no">'+r.id+'</span><span class="tt-formula">'+esc(L().print(r.ast))+'</span><small>'+esc(status)+'</small></div>';
-      });
-      return '<details class="tt-path" '+(doc().pathOpen?'open':'')+'><summary>가지 '+ctx.branch.id+'의 행 '+ctx.rows.length+'개</summary>'+statuses.join('')+'</details>';
+    function eligibleModelLeaf(b){
+      if(b.children.length||b.state==='closed')return false;
+      if(mode==='validity'||mode==='equivalence'||(mode==='consistency'&&q.requireModel))return true;
+      if(b.state==='witness')return true;
+      const branchScope=scope(board,b.id);
+      const sig=branchScope.sig;
+      if(b.state==='open'&&propositional(sig))return true;
+      return growth(branchScope)&&Boolean(openProblem(branchScope));
     }
-    function draftRows(side) {
-      return String(doc().buffer[side]||'').split(/\r?\n/);
-    }
-    function armFields(side) {
-      const values=draftRows(side);
-      const caption=side==='left'?'같은 가지 / 왼쪽':'오른쪽 · 분기할 때';
-      const rows=values.map((v,i)=>{
-        const name=side+(i+1), label=caption+' '+(i+1)+'번째 문장';
-        return '<div class="tt-draft-row"><span aria-hidden="true">'+(i+1)+'</span><input type="text" autocomplete="off" spellcheck="false" aria-label="'+label+'" data-tt-field="'+side+i+'" value="'+esc(v)+'" placeholder="논리식 입력">'+(values.length>1?'<button type="button" class="tt-btn" data-tt-rem="'+name+'" aria-label="'+label+' 빼기">−</button>':'')+'</div>';
-      }).join('');
-      return '<div class="tt-draft-arm" data-tt-arm="'+side+'"><strong>'+caption+'</strong>'+rows+'<button type="button" class="tt-btn" data-tt-add="'+side+'" aria-label="'+caption+' 문장 한 줄 추가">＋ 문장</button></div>';
-    }
-    function modelForm() {
-      const buf=doc().buffer,m=buf.models?.[ctx.branch.id]||emptyModel(2), dom=m.domain;
-      const selectDom=(label,attr,val)=>'<label class="tt-label"><span>'+esc(label)+'</span><select '+attr+'>'+option('','대상 선택',val)+dom.map(x=>option(x,x,val)).join('')+'</select></label>';
-      let html=selector('domain','도메인 크기',[1,2,3,4,5,6].map(n=>option(n,n+'개 · {'+Array.from({length:n},(_,i)=>i+1).join(', ')+'}',dom.length)).join(''));
-      if(ctx.sig.constants.size) html+='<div class="tt-minihead">이름의 해석</div><div class="tt-model-grid">'+[...ctx.sig.constants].map(k=>selectDom(k,'data-tt-const="'+esc(k)+'"',m.constants[k])).join('')+'</div>';
-      if(ctx.sig.predicates.size) html+='<div class="tt-minihead">참이 되는 술어의 외연</div><p class="tt-help">선택한 순서쌍이나 대상만 참입니다. 0항 문장은 체크로 진리값을 정합니다.</p>';
-      for(const [name,n] of ctx.sig.predicates) {
-        const items=m.predicates[name]||[];
-        if(!n) {html+='<label class="tt-zero"><input type="checkbox" data-tt-zero="'+esc(name)+'" '+(items.length?'checked':'')+'>'+esc(name)+' 참</label>';continue;}
-        html+='<div class="tt-pred"><strong>'+esc(name)+'</strong> <span class="tt-ext">{'+items.map(t=>'⟨'+esc(t.join(', '))+'⟩').join(', ')+'}</span><div class="tt-tuple">'+Array.from({length:n},(_,i)=>'<select aria-label="'+esc(name)+' '+(i+1)+'번째 대상" data-tt-tuple="'+esc(name)+'">'+dom.map(v=>option(v,v,'')).join('')+'</select>').join('')+'<button type="button" class="tt-btn" data-tt-addtuple="'+esc(name)+'">추가</button><button type="button" class="tt-btn" data-tt-deltuple="'+esc(name)+'">제거</button></div></div>';
-      }
-      for(const [name,n] of ctx.sig.functions) {
-        html+='<div class="tt-minihead">함수 '+esc(name)+'의 값</div>';
-        if(dom.length**n>216||n>10) {html+='<p>입력 조합이 많습니다. 도메인 크기를 줄이세요.</p>';continue;}
-        html+='<div class="tt-model-grid">'+tuples(dom,n).map(t=>selectDom(name+'('+t.join(', ')+')','data-tt-fn="'+esc(name)+'" data-tt-t="'+esc(t.join(','))+'"',m.functions[name]?.[t.join(',')])).join('')+'</div>';
-      }
-      return html+button('model','이 가지에서 모델 검사','tt-primary');
-    }
-    function actionForm() {
-      const p=doc(), buf=p.buffer, b=ctx.branch;
-      if(b.state==='closed'||b.state==='witness') return '';
-      const available=b.state==='open'?['model']:['expand','close','open','model'];
-      if(!available.includes(p.tool)) p.tool=available[0];
-      const labels={expand:'분해',close:'× 닫기',open:'○ 열기',model:'모델'};
-      const tabs='<div class="tt-tools tt-inline-tools">'+available.map(key=>'<button type="button" data-tt-tool="'+key+'" class="tt-btn '+(p.tool===key?'tt-chosen':'')+'" aria-pressed="'+(p.tool===key)+'">'+labels[key]+'</button>').join('')+'</div>';
+    function renderModel(){
+      modelBranch=null;
+      if(!board||!hasModelAnswer(q,d.choice))return null;
+      const leaves=board.branches.filter(eligibleModelLeaf);
+      if(!leaves.length)return null;
+      const p=current();
+      const leaf=leaves.find(b=>b.id===Number(p.modelBranch))||leaves.find(b=>b.id===p.selected)||leaves[0];
+      modelBranch=leaf.id;
+      const c=scope(board,leaf.id),sig=c.sig,m=p.buffer.models?.[leaf.id]||leaf.model||emptyModel(2),ds=m.domain;
       let html='';
-      if(p.tool==='expand') {
-        const pending=ctx.rows.filter(availableRow);
-        if(!pending.length) return '<section class="tt-inline tt-entry" data-tt-editor-for="'+b.id+'">'+tabs+'<p class="tt-help">이 가지에서 새로 분해할 행이 없습니다. 가지 판정이나 모델 구성을 선택하세요.</p></section>';
-        html+='<div class="tt-row">'+selector('row','분해할 행',rowOptions(buf.row,'그림에서 행 선택',pending))+selector('rule','규칙',option('','규칙 선택',buf.rule)+Object.entries(ruleLabels).map(([k,v])=>option(k,v,buf.rule)).join(''))+'</div>';
-        if(buf.rule==='all'||buf.rule==='ex') html+=input('term',buf.rule==='ex'?'새 이름':'사용할 이름 또는 닫힌 항',buf.term,'a');
-        if(buf.rule==='eq') html+=selector('other','동일성으로 교체할 행',rowOptions(buf.other));
-        const two=buf.shape==='split'||Boolean(buf.right?.trim());
-        const shape=(k,v,on)=>'<button type="button" class="tt-btn '+(on?'tt-chosen':'')+'" data-tt-shape="'+k+'" aria-pressed="'+on+'">'+v+'</button>';
-        html+='<div class="tt-shape-picks">'+shape('linear','이어 쓰기',!two)+shape('split','두 가지',two)+'</div><div class="tt-draft-branches '+(two?'tt-split':'tt-linear')+'">'+armFields('left')+armFields('right')+'</div>'+toolbar+button('apply','분해 확인 · 추가','tt-primary');
-      } else if(p.tool==='close') {
-        html+='<p class="tt-help">그림에서 모순인 두 행을 차례로 누르세요. t≠t 또는 ⊥ 한 행도 선택할 수 있습니다.</p><div class="tt-row">'+selector('closeRow','첫 번째 행',rowOptions(buf.closeRow))+selector('closeOther','두 번째 행',rowOptions(buf.closeOther,'없음 · 한 행으로 닫기'))+'</div>'+button('close','선택한 행으로 닫기','tt-primary');
-      } else if(p.tool==='open') {
-        html+='<p class="tt-help">현재 가지에 남은 분해, 대체예, 모순이 있는지 확인한 뒤 열린 가지로 표시합니다.</p>'+button('open','열린 가지로 표시','tt-primary');
-      }
-      return '<section class="tt-inline tt-entry" data-tt-editor-for="'+b.id+'">'+tabs+html+'</section>';
-    }
-    function render(reveal=false) {
-      const oldCanvas=container.querySelector('.tt-canvas');
-      const scroll=oldCanvas?[oldCanvas.scrollLeft,oldCanvas.scrollTop]:[0,0];
-      refreshBoard();
-      const phasesBar=phases.length>1?'<div class="tt-tools">'+phases.map(p=>'<button type="button" data-tt-phase="'+p+'" class="tt-btn '+(p===d.phase?'tt-chosen':'')+'" aria-pressed="'+(p===d.phase)+'">'+tabNames[p]+'</button>').join('')+'</div>':'';
-      const choices={classification:[['true','필연적 참'],['false','필연적 거짓'],['contingent','우연적 참']],infinite:[['yes','무한히 자람'],['no','유한하게 종료']],consistency:[['consistent','일관적'],['inconsistent','비일관적']],equivalence:[['equivalent','동치'],['different','동치가 아님']],validity:[['valid','타당함'],['invalid','타당하지 않음']]};
-      const helpers={classification:'필연적 참·거짓은 한쪽 나무의 폐쇄로, 우연적 참은 양쪽의 열린 가지로 보입니다.',infinite:'새로 생긴 이름이나 함수 항으로 다시 예화해 반복 구조를 확인하세요.',consistency:'주어진 문장들을 한 가지에 적고 동시에 참일 수 있는지 확인하세요.',equivalence:'두 식을 쌍조건문으로 연결하고 전체를 부정한 나무로 시작하세요.',validity:'전제와 결론의 부정에서 시작합니다. 타당하지 않다면 열린 가지를 만족하는 반례 모델도 만드세요.'};
-      const muted=opts.exam?'':'<details class="tt-guide"><summary>나무 작성 방법</summary><p class="tt-help">'+helpers[mode]+'</p></details>';
-      const order=q.orderModel&&d.choice==='yes'?'<div class="tt-row tt-order">'+selector('orderDomain','무한 모델의 도메인',option('','집합 선택',d.orderDomain)+option('N','자연수',d.orderDomain)+option('Z','정수',d.orderDomain))+selector('orderRelation','Rxy의 해석',option('','관계 선택',d.orderRelation)+[['lt','x < y'],['gt','x > y'],['le','x ≤ y'],['eq','x = y']].map(([k,v])=>option(k,v,d.orderRelation)).join(''))+'</div>':'';
-      const leaves=board?.branches.filter(b=>!b.children.length)||[];
-      const picker=leaves.length>1?selector('branch','작업할 가지',leaves.map(b=>option(b.id,'가지 '+b.id+' · '+stateNames[b.state],doc().selected)).join('')):'';
-      const canUndo=doc().actions.length||doc().initial&&!doc().autoStart;
-      const bar=board?'<div class="tt-actions tt-entry-mode">'+picker+(!opts.exam&&!doc().actions.length&&doc().autoStart?button('manual','시작식 직접 쓰기'):'')+'<button type="button" data-tt-act="undo" class="tt-btn" '+(canUndo?'':'disabled')+'>직전 작업 되돌리기</button></div>':'';
-      const canvas=board?'<div class="tt-canvas" role="region" aria-label="진리나무 그림" tabindex="0">'+chart(1)+'</div>':'';
-      const model=board&&doc().tool==='model'&&!['closed','witness'].includes(ctx.branch.state)?'<section class="tt-entry tt-model"><h4>가지 '+ctx.branch.id+'의 모델</h4>'+modelForm()+'</section>':'';
-      const work=board?bar+canvas+pathPanel()+model:entryForm();
-      const verdict=selector('choice','최종 판정',option('','판정을 선택하세요',d.choice)+(choices[mode]||choices.validity).map(([v,l])=>option(v,l,d.choice)).join(''));
-      container.innerHTML='<div class="tt-editor"><div class="tt-heading"><h3>진리나무 작업지</h3><span>'+esc(tabNames[d.phase])+'</span></div>'+muted+phasesBar+work+'<div data-tt-message role="status" aria-live="polite" class="tt-message '+tone+'">'+esc(notice)+'</div><div class="tt-final">'+verdict+order+button('grade',opts.exam?'답안 저장':'나무 채점','tt-primary')+'</div></div>';
-      const paths=container.querySelector('.tt-path');
-      if(paths) paths.ontoggle=()=>{if(paths.isConnected&&doc().pathOpen!==paths.open){doc().pathOpen=paths.open;save();}};
-      const pane=container.querySelector('.tt-canvas');
-      if(pane) {
-        pane.scrollLeft=scroll[0];pane.scrollTop=scroll[1];
-        if(reveal && ctx) {
-          const target=container.querySelector('[data-tt-branch="'+ctx.branch.id+'"]');
-          const t=target?.getBoundingClientRect(),p=pane.getBoundingClientRect();
-          if(t && (t.left<p.left+10||t.right>p.right-10)) pane.scrollLeft+=t.left+(t.width/2)-p.left-(p.width/2);
+      if(leaves.length>1)html+='<label for="treeModelBranch">모델을 구성할 가지<select id="treeModelBranch">'+leaves.map(b=>option(b.id,'가지 '+b.id,leaf.id)).join('')+'</select></label>';
+      const isFol=sig.constants.size||sig.functions.size||[...sig.predicates.values()].some(n=>n>0);
+      if(isFol)html+='<label class="tree-domain-field" for="treeDomain">도메인 크기<select id="treeDomain" data-tt-field="domain">'+[1,2,3,4,5,6].map(n=>option(n,n+'개 · {'+Array.from({length:n},(_,i)=>i+1).join(', ')+'}',ds.length)).join('')+'</select></label>';
+      const domOptions=value=>option('','선택',value)+ds.map(v=>option(v,v,value)).join('');
+      for(const k of sig.constants)html+='<label>'+esc(k)+'의 지시 대상<select data-tt-const="'+esc(k)+'">'+domOptions(m.constants[k])+'</select></label>';
+      for(const [k,n] of sig.predicates){
+        const extension=m.predicates[k]||[];
+        if(!n){
+          const value=Object.hasOwn(m.predicates,k)?(extension.length?'T':'F'):'';
+          html+='<label>'+esc(k)+'<select data-atom="'+esc(k)+'" aria-label="'+esc(k)+'의 진리값">'+option('','선택',value)+option('T','T · 참',value)+option('F','F · 거짓',value)+'</select></label>';
+        }else{
+          const labels=extension.map(t=>'⟨'+esc(t.join(', '))+'⟩').join(', ');
+          const row=Array.from({length:n},(_,i)=>'<select data-tt-tuple="'+esc(k)+'" aria-label="'+esc(k)+' '+(i+1)+'번째 대상">'+ds.map(v=>option(v,v,'')).join('')+'</select>').join('');
+          html+='<div class="tree-model-field"><b>'+esc(k)+' = {'+labels+'}</b><div class="tree-tuple">'+row+'<button type="button" class="tree-button" data-tt-addtuple="'+esc(k)+'">추가</button><button type="button" class="tree-button" data-tt-deltuple="'+esc(k)+'">제거</button></div></div>';
         }
       }
-    }
-    function getModel() {
-      const buf=doc().buffer; buf.models??={};
-      return buf.models[ctx.branch.id]??=emptyModel(2);
-    }
-    function updateField(field,value) {
-      const b=doc().buffer;
-      if(/^root\d+$/.test(field)) b.roots[Number(field.slice(4))]=value;
-      else if(/^(left|right)\d+$/.test(field)) {
-        const [,side,index]=field.match(/^(left|right)(\d+)$/),rows=draftRows(side);
-        rows[Number(index)]=value;b[side]=rows.join('\n');
-      }
-      else if(field==='choice') d.choice=value;
-      else if(field==='orderDomain'||field==='orderRelation') d[field]=value;
-      else if(field==='domain') {
-        const m=getModel(), domain=emptyModel(Number(value)).domain; m.domain=domain;
-        for(const [k,v] of Object.entries(m.constants)) if(!domain.includes(v)) delete m.constants[k];
-        for(const [k,ts] of Object.entries(m.predicates)) m.predicates[k]=ts.filter(t=>t.every(v=>domain.includes(v)));
-        for(const t of Object.values(m.functions)) for(const [key,v] of Object.entries(t)) if(!domain.includes(v)||!key.split(',').every(x=>domain.includes(x))) delete t[key];
-      } else b[field]=value;
-      save();
-    }
-    function attachAction(action) {
-      perform(board,action);
-      const p=doc(),buf=p.buffer; p.actions.push(action);
-      if(action.kind==='expand') {
-        for(const k of ['left','right','parkedRight','term','rule','row','other','shape']) buf[k]='';
-        const children=board.branches[action.branch-1].children;
-        if(children.length) selectBranch(children[0]);
-      }
-      if(action.kind==='close'){buf.closeRow='';buf.closeOther='';}
-      alert(opts.exam?'조작을 저장했습니다.':action.kind==='model'?'이 모델에서 선택한 가지의 모든 문장이 참입니다.':'가지에 반영했습니다.');
-    }
-    function invoke(act) {
-      const p=doc(),buf=p.buffer;
-      if(act==='start') {setup(q,d.phase,buf.roots);p.initial=buf.roots.slice();p.autoStart=false;p.manualEntry=true;alert('시작 문장을 기록했습니다.');}
-      else if(act==='manual' && !opts.exam && !p.actions.length) {
-        delete p.initial;p.autoStart=false;p.manualEntry=true;alert('');
-      } else if(act==='autostart' && !opts.exam && !p.actions.length) {
-        p.initial=roots(q,d.phase).map(L().print);p.autoStart=true;p.manualEntry=false;alert('');
-      }
-      else if(act==='undo') {
-        if(p.actions.length) {
-          const last=p.actions.pop();
-          selectBranch(last.branch);
-          const previous=replay(q,d.phase,p);
-          if(buf.branchInputs) for(const id of Object.keys(buf.branchInputs)) if(!previous.branches[Number(id)-1]) delete buf.branchInputs[id];
-          if(buf.models) for(const id of Object.keys(buf.models)) if(!previous.branches[Number(id)-1]) delete buf.models[id];
-          p.tool=last.kind;
-          if(last.kind==='expand'){
-            buf.row=String(last.row);buf.rule=last.rule;buf.other=last.other?String(last.other):'';
-            buf.term=last.term||'';buf.shape=last.groups.length===2?'split':'linear';
-            buf.left=last.groups[0].join('\n');buf.right=last.groups[1]?.join('\n')||'';
-          } else if(last.kind==='close') {buf.closeRow=String(last.row);buf.closeOther=last.other?String(last.other):'';}
-        } else if(!p.autoStart) {delete p.initial;p.manualEntry=true;}
-        alert('직전 조작을 취소했습니다.');
-      } else if(act==='apply') {
-        const splitLines=s=>String(s||'').split(/[;；\r\n]+/).map(v=>v.trim()).filter(Boolean);
-        const left=splitLines(buf.left),right=splitLines(buf.right);
-        if(!buf.row||!buf.rule||!left.length) fail('분해할 행, 적용할 규칙, 추가할 문장을 모두 입력하세요.');
-        if(buf.shape==='split'&&!right.length) fail('두 가지로 나눌 때는 오른쪽 문장도 입력하세요.');
-        attachAction({kind:'expand',branch:p.selected,row:Number(buf.row),other:Number(buf.other),rule:buf.rule,term:buf.term||'',groups:right.length?[left,right]:[left]});
-      } else if(act==='close') attachAction({kind:'close',branch:p.selected,row:Number(buf.closeRow),other:Number(buf.closeOther)});
-      else if(act==='open') attachAction({kind:'open',branch:p.selected});
-      else if(act==='model') attachAction({kind:'model',branch:p.selected,model:JSON.parse(JSON.stringify(getModel()))});
-      else if(act==='grade') {
-        save();
-        const g=assess(q,d);alert(opts.exam?'답안을 저장했습니다.':g.reason,opts.exam||g.status==='correct'?'ok':'warn');
-        opts.onGrade?.(g);return;
-      }
-      save();
-    }
-    container.oninput=e=>{
-      const field=e.target.dataset.ttField;
-      if(field&&e.target.matches('input,textarea')) {
-        updateField(field,e.target.value);
-        if(/^right\d+$/.test(field)) syncShape();
-      }
-    };
-    function syncShape() {
-      const buf=doc().buffer,two=buf.shape==='split'||Boolean(buf.right?.trim());
-      const branches=container.querySelector('.tt-draft-branches');
-      if(branches){branches.classList.toggle('tt-split',two);branches.classList.toggle('tt-linear',!two);}
-      for(const el of container.querySelectorAll('[data-tt-shape]')){
-        const selected=(el.dataset.ttShape==='split')===two;
-        el.classList.toggle('tt-chosen',selected);el.setAttribute('aria-pressed',String(selected));
-      }
-    }
-    function focusField(name) {container.querySelector('[data-tt-field="'+name+'"]')?.focus({preventScroll:true});}
-    function chooseRow(n,node) {
-      const p=doc(),buf=p.buffer;
-      if(!ctx.rows.some(r=>r.id===n)) {
-        if(p.tool==='close' && buf.closeRow && ctx.branch.state==='working') fail('서로 다른 가지의 행으로 모순을 만들 수 없습니다. 다른 가지에서 시작하려면 그 끝가지를 먼저 선택하세요.');
-        const tip=workingTip(node);
-        if(!tip) return;
-        selectBranch(tip);ctx=scope(board,tip);
-        if(!['expand','close'].includes(p.tool)) p.tool='expand';
-      }
-      const row=rowIn(ctx,n);
-      if(p.tool!=='close' && !availableRow(row)) {
-        p.tool='close';buf.closeRow=String(n);buf.closeOther='';
-        alert('');save();return;
-      }
-      if(p.tool==='close') {
-        const id=String(n);
-        if(!buf.closeRow||buf.closeOther) {
-          buf.closeRow=id;buf.closeOther='';
-          if(contradictory(row.ast)) {attachAction({kind:'close',branch:p.selected,row:n,other:0});save();return;}
-        } else if(String(buf.closeRow)===id) {buf.closeRow='';}
-        else {
-          attachAction({kind:'close',branch:p.selected,row:Number(buf.closeRow),other:n});save();return;
+      for(const [k,n] of sig.functions){
+        if(ds.length**n>216||n>10){html+='<p>함수 입력이 많아 이 도메인은 자동 검토 범위를 넘습니다.</p>';continue;}
+        for(const values of tuples(ds,n)){
+          const args=values.join(',');
+          html+='<label>'+esc(k+'('+args+')')+'<select data-tt-fn="'+esc(k)+'" data-tt-t="'+esc(args)+'">'+domOptions(m.functions[k]?.[args])+'</select></label>';
         }
-      } else buf.row=String(n);
-      alert('');save();
-    }
-    function addLine(side,index) {
-      const buf=doc().buffer,rows=draftRows(side);
-      rows.splice(index+1,0,'');buf[side]=rows.join('\n');save();render();focusField(side+(index+1));
-    }
-    if(container.ttFocusHandler) container.removeEventListener('focusin',container.ttFocusHandler);
-    container.ttFocusHandler=e=>{if(e.target.matches('input[type=text],textarea')) activeField=e.target.dataset.ttField||'';};
-    container.addEventListener('focusin',container.ttFocusHandler);
-    container.onchange=e=>{
-      const t=e.target,data=t.dataset;
-      if(data.ttField && t.matches('select')) {
-        if(data.ttField==='branch') {selectBranch(Number(t.value));alert('');render(true);focusField('branch');return;}
-        updateField(data.ttField,t.value);
-        if(['rule','domain','row','closeRow','closeOther'].includes(data.ttField)||(data.ttField==='choice'&&q.orderModel)) {render();focusField(data.ttField);}
-      } else if(data.ttConst){ getModel().constants[data.ttConst]=t.value;save(); }
-      else if(data.ttFn){ const m=getModel();m.functions[data.ttFn]??={};m.functions[data.ttFn][data.ttT]=t.value;save(); }
-      else if(data.ttZero){getModel().predicates[data.ttZero]=t.checked?[[]]:[];save();}
-    };
-    container.onclick=e=>{
-      const t=e.target.closest('button');if(!t||!container.contains(t)) return;
-      const x=t.dataset; let rerender=true,focusName='',reveal=false;
-      try {
-        if(x.ttKey) {
-          const field=formFocus();
-          if(field) {const start=field.selectionStart??field.value.length,end=field.selectionEnd??start;field.setRangeText(x.ttKey,start,end,'end');field.focus();updateField(field.dataset.ttField,field.value);}
-          return;
-        } else if(x.ttAct) {
-          invoke(x.ttAct);reveal=['apply','undo','start','autostart'].includes(x.ttAct);
-          if(x.ttAct==='manual') focusName='root0';
-          if(x.ttAct==='grade' && !container.querySelector('.tt-editor'))return;
-        }
-        else if(x.ttPhase){d.phase=x.ttPhase;activeField='';alert('');save();reveal=true;}
-        else if(x.ttBranch) {selectBranch(Number(x.ttBranch));alert('');reveal=true;}
-        else if(x.ttRow) {
-          chooseRow(Number(x.ttRow),Number(x.ttNode));reveal=true;
-          if(doc().tool==='expand') focusName='rule';
-        }
-        else if(x.ttShape) {
-          const buf=doc().buffer;
-          if(x.ttShape==='linear') {if(buf.right)buf.parkedRight=buf.right;buf.right='';}
-          else if(!buf.right&&buf.parkedRight) {buf.right=buf.parkedRight;buf.parkedRight='';}
-          buf.shape=x.ttShape;alert('');save();focusName=x.ttShape==='split'?'right0':'left0';
-        }
-        else if(x.ttAdd) {addLine(x.ttAdd,draftRows(x.ttAdd).length-1);return;}
-        else if(x.ttRem) {
-          const [,side,num]=x.ttRem.match(/^(left|right)(\d+)$/),rows=draftRows(side),i=Number(num)-1;
-          rows.splice(i,1);doc().buffer[side]=rows.join('\n');save();focusName=side+Math.min(i,rows.length-1);
-        }
-        else if(x.ttTool) {doc().tool=x.ttTool;alert('');save();}
-        else if(x.ttAddtuple||x.ttDeltuple) {
-          const name=x.ttAddtuple||x.ttDeltuple, m=getModel();
-          const tuple=[...container.querySelectorAll('[data-tt-tuple]')].filter(el=>el.dataset.ttTuple===name).map(el=>el.value);
-          const list=m.predicates[name]||[],find=list.findIndex(t=>t.join(',')===tuple.join(','));
-          if(x.ttAddtuple&&find<0) list.push(tuple);
-          if(x.ttDeltuple&&find>=0) list.splice(find,1);
-          m.predicates[name]=list;save();
-        } else rerender=false;
-      } catch(err) {
-        if(!opts.exam) opts.onMistake?.(err.message);
-        alert(opts.exam?'현재 입력으로는 이 조작을 적용할 수 없습니다.':err.message,'warn');
       }
-      if(rerender) {render(reveal);if(focusName)focusField(focusName);}
-    };
-    container.onkeydown=e=>{
-      if(e.isComposing||e.key!=='Enter') return;
-      const field=e.target.dataset.ttField||'',row=field.match(/^(left|right)(\d+)$/);
-      if(row&&e.shiftKey&&!e.ctrlKey&&!e.metaKey) {e.preventDefault();addLine(row[1],Number(row[2]));return;}
-      if(e.ctrlKey||e.metaKey||row || /^root\d+$/.test(field) || field==='term') {
-        const target=e.target.closest('.tt-final')?container.querySelector('[data-tt-act="grade"]'):e.target.closest('.tt-entry')?.querySelector('.tt-primary')||container.querySelector('.tt-entry .tt-primary');
-        if(target){e.preventDefault();target.click();}
+      return {html,prompt:(mode==='validity'?'열린 가지의 반례가 되는 ':mode==='equivalence'?'두 문장의 진리값을 다르게 만드는 ':'이 가지의 모든 문장이 참이 되는 ')+(isFol?'모델을 구성하세요.':'진리값을 입력하세요.'),caption:isFol?'이름의 지시 대상, 술어의 외연, 각 함수의 값을 정합니다. 외연에 넣은 대상이나 순서쌍만 참입니다.':'가지에 등장하지 않은 문자는 T 또는 F 어느 쪽도 가능합니다. 선택한 진리값으로 시작 문장들이 모두 참인지 검사합니다.'};
+    }
+    function answerForm(){
+      const visible=renderModel();
+      const order=q.orderModel&&d.choice==='yes'?'<div class="tree-inputs"><label for="treeOrderDomain">무한 모델의 도메인<select id="treeOrderDomain">'+option('','집합 선택',d.orderDomain)+option('N','자연수',d.orderDomain)+option('Z','정수',d.orderDomain)+'</select></label><label for="treeOrderRelation">Rxy의 해석<select id="treeOrderRelation">'+option('','관계 선택',d.orderRelation)+[['lt','x < y'],['gt','x > y'],['le','x ≤ y'],['eq','x = y']].map(([k,v])=>option(k,v,d.orderRelation)).join('')+'</select></label></div>':'';
+      return '<form id="treeAnswerForm" class="tree-answer"><h3>판정과 진리값</h3><label for="treeAnswer">이 문제의 판정<select id="treeAnswer" required>'+option('','판정 선택',d.choice)+(choices[mode]||choices.validity).map(([k,v])=>option(k,v,d.choice)).join('')+'</select></label><div id="treeModelWrap"'+(visible?'':' hidden')+'><p id="treeModelPrompt">'+esc(visible?.prompt)+'</p><div id="treeModel" class="tree-model">'+(visible?.html||'')+'</div><p class="tree-caption">'+esc(visible?.caption)+'</p></div>'+order+'<button class="primary" type="submit">'+(opts.exam?'답안 저장':'최종 답 확인')+'</button></form>';
+    }
+    function render(){
+      const oldCanvas=$('treeCanvas'),oldPath=$('treePath');
+      const scroll=oldCanvas?[oldCanvas.scrollLeft,oldCanvas.scrollTop,oldPath?.scrollTop||0]:[0,0,0];
+      refresh();
+      const phase=phases.length>1?'<div class="tree-phases" role="group" aria-label="문장의 논리적 성격을 조사할 나무">'+phases.map(key=>'<button type="button" class="tree-button" data-tt-phase="'+key+'" aria-pressed="'+(key===d.phase)+'">'+esc(tabNames[key])+'</button>').join('')+'</div>':'';
+      container.innerHTML='<div class="tree-workshop">'+quickGuide()+phase+(board?worksheet():rootForm())+'<div id="treeFeedback" class="tree-feedback'+(messageType?' '+messageType:'')+'" role="status" aria-live="polite">'+esc(message)+'</div>'+(board?answerForm():'')+'</div>';
+      const quick=container.querySelector('.tree-quick');
+      quick.ontoggle=()=>{if(quick.isConnected)quickOpen=quick.open;};
+      if($('treeCanvas')){$('treeCanvas').scrollLeft=scroll[0];$('treeCanvas').scrollTop=scroll[1];$('treePath').scrollTop=scroll[2];}
+    }
+    function rememberAction(a){
+      perform(board,a);
+      const p=current(),buf=p.buffer;p.actions.push(a);p.preWorksheetEvidence=false;
+      if(a.kind==='expand'){
+        for(const k of ['left','right','term','rule','other','parkedRight','shape'])buf[k]='';
+        if(board.branches[a.branch-1].children.length)selectBranch(board.branches[a.branch-1].children[0]);
       }
-    };
-    container.onpaste=e=>{
-      const el=e.target,field=el.dataset.ttField||'',match=field.match(/^(left|right)(\d+)$/);
-      const text=e.clipboardData?.getData('text/plain')||'';
-      if(!match||!/[\r\n]/.test(text)) return;
+      if(a.kind==='close'){buf.closeRefs='';buf.closeRow='';buf.closeOther='';}
+      setMessage(opts.exam?'작업을 저장했습니다.':a.kind==='expand'?'✓ 올바른 분해입니다. 선택한 가지에 반영했습니다.':a.kind==='close'?'× 모순을 확인하고 가지를 닫았습니다.':'○ 완전히 분해된 열린 가지입니다. 아래에서 판정과 진리값을 제출하세요.');
+      changed();render();
+    }
+    function undo(){
+      const p=current(),buf=p.buffer;
+      if(!p.actions.length)return;
+      const last=p.actions.pop();p.preWorksheetEvidence=false;selectBranch(last.branch);
+      const still=replay(q,d.phase,p);
+      for(const map of [buf.branchInputs,buf.models,buf.editedModels]){
+        if(map)for(const id of Object.keys(map))if(!still.branches[Number(id)-1])delete map[id];
+      }
+      setMessage('직전 작업을 되돌렸습니다.');changed();render();
+    }
+    function modelForEdit(){
+      const p=current(),buf=p.buffer;p.preWorksheetEvidence=false;
+      buf.models??={};buf.editedModels??={};
+      if(!modelBranch)fail('모델을 구성할 가지를 선택하세요.');
+      buf.editedModels[modelBranch]=true;
+      return buf.models[modelBranch]??=JSON.parse(JSON.stringify(board.branches[modelBranch-1].model||emptyModel(2)));
+    }
+    function domainSize(value){
+      const m=modelForEdit(),domain=emptyModel(Number(value)).domain;m.domain=domain;
+      for(const [k,v] of Object.entries(m.constants))if(!domain.includes(v))delete m.constants[k];
+      for(const [k,ts] of Object.entries(m.predicates))m.predicates[k]=ts.filter(t=>t.every(v=>domain.includes(v)));
+      for(const table of Object.values(m.functions))for(const [key,v] of Object.entries(table))if(!domain.includes(v)||!key.split(',').every(x=>domain.includes(x)))delete table[key];
+    }
+    function onSubmit(e){
+      if(!container.contains(e.target))return;
       e.preventDefault();
-      const [,side,num]=match,i=Number(num),rows=draftRows(side);
-      const left=el.value.slice(0,el.selectionStart??el.value.length),right=el.value.slice(el.selectionEnd??el.value.length);
-      const pasted=(left+text+right).split(/\r\n|\r|\n/);
-      rows.splice(i,1,...pasted);doc().buffer[side]=rows.join('\n');save();render();focusField(side+(i+pasted.length-1));
+      const p=current(),buf=p.buffer;
+      try{
+        if(e.target.id==='treeStartForm'){
+          setup(q,d.phase,buf.roots);p.initial=buf.roots.slice();p.autoStart=false;p.manualEntry=true;
+          setMessage('시작 문장을 기록했습니다.');changed();render();
+        }else if(e.target.id==='treeExpand'){
+          const split=s=>String(s||'').split(/[;；\r\n]+/).map(v=>v.trim()).filter(Boolean);
+          const left=split($('treeLeft').value),right=split($('treeRight').value);
+          rememberAction({kind:'expand',branch:p.selected,row:Number($('treeLine').value),rule:$('treeRule').value,other:Number($('treeOther')?.value||0),term:$('treeTerm')?.value||'',groups:right.length?[left,right]:[left]});
+        }else if(e.target.id==='treeCloseForm'){
+          const refs=$('treeCloseRefs').value.trim();
+          if(!/^\d+(?:(?:\s*[,，]\s*|\s+)\d+)?$/.test(refs))fail('같은 가지에서 모순인 두 행 번호를 2,7처럼 입력하세요. t≠t 또는 ⊥는 한 행 번호로 닫습니다.');
+          const [row,other=0]=refs.split(/[\s,，]+/).map(Number);
+          rememberAction({kind:'close',branch:p.selected,row,other});
+        }else if(e.target.id==='treeAnswerForm'){
+          changed();const result=assess(q,d);
+          if(opts.exam)setMessage('답안을 저장했습니다.');
+          else if(opts.onGrade)setMessage('');
+          else setMessage(result.reason,result.status!=='correct');
+          opts.onGrade?.(result);
+        }
+      }catch(err){reportError(err);}
+    }
+    function onClick(e){
+      const t=e.target.closest('button');if(!t||!container.contains(t))return;
+      const data=t.dataset,p=current();
+      try{
+        if(data.branch){
+          selectBranch(Number(data.branch));p.modelBranch=Number(data.branch);
+          setMessage('');changed();render();
+        }else if(data.ttPhase){
+          d.phase=data.ttPhase;setMessage('');changed();render();
+        }else if(t.id==='treeOpen')rememberAction({kind:'open',branch:p.selected});
+        else if(t.id==='treeUndo')undo();
+        else if(t.id==='treeManual'&&!opts.exam&&!p.actions.length){
+          delete p.initial;p.autoStart=false;p.manualEntry=true;quickOpen=false;setMessage('');changed();render();
+          container.querySelector('[data-tt-field="root0"]')?.focus();
+        }else if(t.id==='treeAutomatic'&&!opts.exam&&!p.actions.length){
+          p.initial=roots(q,d.phase).map(L().print);p.autoStart=true;p.manualEntry=false;setMessage('');changed();render();
+        }else if(t.id==='treeRecoverRight'&&!p.buffer.right){
+          p.buffer.right=String(p.buffer.parkedRight||'').replace(/\r?\n/g,'; ');p.buffer.parkedRight='';changed();render();$('treeRight')?.focus();
+        }else if(data.ttAddtuple||data.ttDeltuple){
+          const name=data.ttAddtuple||data.ttDeltuple,m=modelForEdit();
+          const tuple=[...container.querySelectorAll('[data-tt-tuple]')].filter(el=>el.dataset.ttTuple===name).map(el=>el.value);
+          const list=m.predicates[name]||[],i=list.findIndex(t=>t.join(',')===tuple.join(','));
+          if(data.ttAddtuple&&i<0)list.push(tuple);
+          if(data.ttDeltuple&&i>=0)list.splice(i,1);
+          m.predicates[name]=list;changed();render();
+        }
+      }catch(err){reportError(err);}
+    }
+    const controls={treeLine:'row',treeRule:'rule',treeLeft:'left',treeRight:'right',treeTerm:'term',treeOther:'other',treeCloseRefs:'closeRefs'};
+    function onInput(e){
+      const t=e.target,buf=current().buffer,field=t.dataset.ttField||'';
+      if(/^root\d+$/.test(field))buf.roots[Number(field.slice(4))]=t.value;
+      else if(controls[t.id]&&t.tagName==='INPUT')buf[controls[t.id]]=t.value;
+      else return;
+      changed();
+    }
+    function onChange(e){
+      const t=e.target,data=t.dataset,p=current(),buf=p.buffer;
+      if(t.tagName!=='SELECT')return;
+      try{
+        let redraw=false;
+        if(t.id==='treeBranch'){selectBranch(Number(t.value));p.modelBranch=Number(t.value);setMessage('');redraw=true;}
+        else if(controls[t.id]){buf[controls[t.id]]=t.value;redraw=t.id==='treeRule';}
+        else if(t.id==='treeAnswer'){d.choice=t.value;redraw=true;}
+        else if(t.id==='treeModelBranch'){p.modelBranch=Number(t.value);redraw=true;}
+        else if(t.id==='treeOrderDomain')d.orderDomain=t.value;
+        else if(t.id==='treeOrderRelation')d.orderRelation=t.value;
+        else if(t.id==='treeDomain'){domainSize(t.value);redraw=true;}
+        else if(data.atom){
+          const m=modelForEdit();if(!t.value)delete m.predicates[data.atom];else m.predicates[data.atom]=t.value==='T'?[[]]:[];
+        }else if(data.ttConst)modelForEdit().constants[data.ttConst]=t.value;
+        else if(data.ttFn){const m=modelForEdit();m.functions[data.ttFn]??={};m.functions[data.ttFn][data.ttT]=t.value;}
+        else return;
+        changed();if(redraw){const id=t.id;render();$(id)?.focus({preventScroll:true});}
+      }catch(err){reportError(err);}
+    }
+    function onPaste(e){
+      if(!['treeLeft','treeRight'].includes(e.target.id))return;
+      const text=e.clipboardData?.getData('text/plain')||'';
+      if(!/[\r\n]/.test(text))return;
+      e.preventDefault();const t=e.target;t.setRangeText(text.replace(/\r\n|\r|\n/g,'; '),t.selectionStart,t.selectionEnd,'end');onInput({target:t});
+    }
+    container.onsubmit=onSubmit;container.onclick=onClick;container.oninput=onInput;container.onchange=onChange;container.onpaste=onPaste;
+    container.onkeydown=e=>{
+      if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+        const form=e.target.closest('form');
+        if(form){e.preventDefault();form.requestSubmit();}
+      }
     };
-    try {prepare();render();}
-    catch(err) {container.innerHTML='<div class="tt-message warn" role="alert">'+esc('진리나무를 열 수 없습니다. '+err.message)+'</div>';}
+    try{prepare();render();}
+    catch(err){container.innerHTML='<div class="tree-feedback error" role="alert">'+esc('진리나무를 열 수 없습니다. '+err.message)+'</div>';}
   }
-  globalThis.Tree={mount,assess,describe,setup,perform,replay,scope,openProblem,validateModel,ruleFor,children,roots,growth,contradictory,ruleLabels};
+  globalThis.Tree={mount,assess,describe,setup,perform,replay,scope,openProblem,validateModel,ruleFor,children,roots,growth,contradictory,ruleLabels,exampleDiagram:sampleDiagram};
 })();

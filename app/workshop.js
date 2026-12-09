@@ -36,8 +36,8 @@ const Workshop = (() => {
     );
   }
   function questionList(qs,current,done,{E,ico,button}){
-    return qs.map((q,i)=>'<button type="button" class="practice-item" data-act="open" data-val="'+E(q.id)+'" aria-current="'+(current===q.id)+'">'+
-      '<span class="item-index">'+String(i+1).padStart(2,'0')+'</span><span class="item-copy"><b>'+E(q.title)+'</b><small>'+E(Study.groups[q.unit]||q.unit)+' · LV. '+q.level+'</small></span>'+
+    return qs.map((q,i)=>'<button type="button" class="practice-item problem-item" data-act="open" data-val="'+E(q.id)+'" aria-current="'+(current===q.id)+'">'+
+      '<span class="item-index problem-index">'+String(i+1).padStart(2,'0')+'</span><span class="item-copy"><b class="problem-name">'+E(q.title)+'</b><small class="problem-meta">'+E(Study.groups[q.unit]||q.unit)+' · '+(q.kind==='tree'?E(treeTasks[q.treeTask||'validity']):'LV. '+q.level)+'</small></span>'+
       (done.has(q.id)?'<span class="item-status" aria-label="완료">'+ico('check',14)+'</span>':'')+'</button>').join('')||
       '<div class="empty"><h3>조건에 맞는 문제가 없습니다</h3>'+button('wclear','검색과 필터 초기화','secondary')+'</div>';
   }
@@ -51,26 +51,34 @@ const Workshop = (() => {
       '<button type="button" class="nav '+(id===mode?'active':'')+'" data-act="nav" data-val="'+id+'" aria-current="'+(id===mode?'page':'false')+'">'+
         ico(icon)+'<span>'+title+'</span><small>'+bank.filter(q=>matches(q,id)).length+'</small></button>'
     ).join('');
-    const select=(key,label,entries,first)=>'<label><span>'+label+'</span><select data-work-filter="'+key+'" aria-label="'+label+'">'+options(entries,f[key],first)+'</select></label>';
+    const tree=mode==='tree';
+    const select=(key,label,entries,first)=>'<label><span>'+label+'</span><select '+(key==='treeTask'?'id="treeFilter" ':'')+'data-work-filter="'+key+'" aria-label="'+label+'">'+options(entries,f[key],first)+'</select></label>';
     const units=Object.entries(Study.groups).filter(([n])=>methodBank.some(q=>String(q.unit)===n)).map(([n,t])=>[n,(/^\d+$/.test(n)?n+' · ':'')+t]);
     const lv=(n,name)=>'<button type="button" data-act="wlevel" data-val="'+n+'" aria-pressed="'+((f.level||'')===n)+'" class="'+((f.level||'')===n?'selected':'')+'">'+name+'</button>';
-    const filters = '<div class="practice-filters"><label class="search">'+ico('search',16)+'<input id="qsearch" type="search" value="'+E(f.search||'')+'" placeholder="문제 검색" aria-label="연습 문제 검색"></label>'+
-      (mode==='tree'?select('treeTask','문제 유형',Object.entries(treeTasks).map(([id,title])=>[id,title+' · '+methodBank.filter(q=>(q.treeTask||'validity')===id).length+'문제']),'모든 진리나무 유형'):'')+
-      select('unit','단원',units,'모든 단원')+'<div class="practice-levels" role="group" aria-label="난이도">'+lv('','전체')+[1,2,3,4,5].map(n=>lv(String(n),'L'+n)).join('')+'</div>'+
-      '<details class="extra-filters" '+(f.extra?'open':'')+'><summary>출처·풀이 상태'+(f.origin||f.status||f.kind?' · 적용 중':'')+'</summary>'+
-      select('origin','출처',Object.entries(originNames),'모든 출처')+select('status','풀이 상태',[['todo','미완료'],['done','완료'],['star','즐겨찾기']],'모든 상태')+
-      (mode==='bank'||mode==='theory'?select('kind','문제 유형',Object.entries(Study.kinds).filter(([k])=>methodBank.some(q=>q.kind===k)),'모든 유형'):'')+'</details></div>';
+    const search='<label class="search">'+ico('search',16)+'<input id="qsearch" type="search" value="'+E(f.search||'')+'" placeholder="문제 검색" aria-label="연습 문제 검색"></label>';
+    const basicFilters=search+select('unit','단원',units,'모든 단원')+'<div class="practice-levels" role="group" aria-label="난이도">'+lv('','전체')+[1,2,3,4,5].map(n=>lv(String(n),'L'+n)).join('')+'</div>';
+    const extraFilters=select('origin','출처',Object.entries(originNames),'모든 출처')+select('status','풀이 상태',[['todo','미완료'],['done','완료'],['star','즐겨찾기']],'모든 상태')+
+      (mode==='bank'||mode==='theory'?select('kind','문제 유형',Object.entries(Study.kinds).filter(([k])=>methodBank.some(q=>q.kind===k)),'모든 유형'):'');
+    const applied=f.origin||f.status||f.kind||(tree&&(f.search||f.level||f.unit));
+    const extras='<details class="extra-filters" '+(f.extra?'open':'')+'><summary>'+(tree?'추가 검색':'출처·풀이 상태')+(applied?' · 적용 중':'')+'</summary>'+(tree?basicFilters:'')+extraFilters+'</details>';
+    const primaryFilters=tree?select('treeTask','문제 유형',Object.entries(treeTasks).map(([id,title])=>[id,title+' · '+methodBank.filter(q=>(q.treeTask||'validity')===id).length+'문제']),'전체 문제'):basicFilters;
+    const filters='<div class="practice-filters'+(tree?' filter-group':'')+'">'+primaryFilters+extras+'</div>';
     const items=questionList(qs,current,done,helpers);
     const noItems='<div class="empty"><h3>조건에 맞는 문제가 없습니다</h3>'+button('wclear','검색과 필터 초기화','secondary')+'</div>';
-    return '<div class="studio-frame"><aside class="studio-top"><div class="studio-brand"><span class="brandmark">⊢</span><strong>기말고사 연습실</strong></div>'+
+    const status=saveOK?'이 브라우저에 자동 저장':'기록 저장 확인 필요';
+    const meter='<span class="meter progress"><i style="width:'+(passed/methodBank.length*100)+'%"></i></span>';
+    const heading=tree?'<header class="tree-breadcrumb"><span>학습 공간 <span class="slash">/</span> 진리나무</span><span class="local-badge save-state">'+status+'</span></header>'+
+      '<section class="intro studio-heading"><div><h1>진리나무 연습</h1><p>문장을 분해하고, 열린 가지에서 반례를 찾아보세요.</p></div><div class="progress-stat practice-progress"><b><strong>'+passed+'</strong><span> / '+methodBank.length+'</span></b><small>완료한 문제</small>'+meter+'</div></section>':
+      '<header class="studio-heading"><div><small>학습 공간 / 기말고사</small><h1>'+modeName+(mode==='proof'?' 연습':'')+'</h1></div>'+
+      '<div class="practice-progress"><span class="save-state">'+status+'</span><div><strong>'+passed+'</strong> / '+methodBank.length+' 완료</div>'+meter+'</div></header>';
+    return '<div class="studio-frame'+(tree?' tree-room':'')+'"><aside class="studio-top"><div class="studio-brand"><span class="brandmark">⊢</span><strong>기말고사 연습실</strong></div>'+
       '<nav class="method-tabs" aria-label="연습 유형">'+methodButtons+'</nav><div class="studio-tools">'+
       button('rulepopup',mode==='tree'?'진리나무 규칙 안내':'규칙 안내','textbtn','','layers')+button('studiomenu','학습 메뉴','secondary','','menu')+
       button('theme',state.theme==='dark'?'라이트 모드':'다크 모드','textbtn','',state.theme==='dark'?'sun':'moon')+'</div></aside>'+
-      '<main id="main" class="studio-main" tabindex="-1"><header class="studio-heading"><div><small>학습 공간 / 기말고사</small><h1>'+modeName+(mode==='proof'||mode==='tree'?' 연습':'')+'</h1></div>'+
-      '<div class="practice-progress"><span class="save-state">'+(saveOK?'이 브라우저에 자동 저장':'기록 저장 확인 필요')+'</span><div><strong>'+passed+'</strong> / '+methodBank.length+' 완료</div><span class="meter"><i style="width:'+(passed/methodBank.length*100)+'%"></i></span></div></header>'+
-      '<div class="practice-shell"><details class="practice-list" '+(listOpen?'open':'')+'><summary><b>연습 문제</b><span>'+qs.length+'문제 '+ico('drop',13)+'</span></summary>'+
-      filters+'<div class="practice-items" aria-label="문제 목록">'+(items||noItems)+'</div></details>'+
-      '<section class="practice-editor" aria-label="문제 풀이">'+(current?editor:noItems)+'</section></div></main></div>';
+      '<main id="main" class="studio-main" tabindex="-1">'+heading+
+      '<div class="practice-shell'+(tree?' workspace':'')+'"><details class="practice-list'+(tree?' problem-panel':'')+'" '+(listOpen?'open':'')+'><summary class="panel-heading"><b>'+(tree?'진리나무 문제':'연습 문제')+'</b><span>'+qs.length+'문제 '+ico('drop',13)+'</span></summary>'+
+      filters+'<div class="practice-items" '+(tree?'id="treeList" ':'')+'aria-label="문제 목록">'+(items||noItems)+'</div></details>'+
+      '<section class="practice-editor'+(tree?' editor-panel':'')+'" aria-label="문제 풀이">'+(current?editor:noItems)+'</section></div></main></div>';
   }
   return {modes,treeTasks,isMode,methodOf,matches,readPrefs,savePrefs,completion,pool,frame,questionList};
 })();
