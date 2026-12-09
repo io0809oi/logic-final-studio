@@ -6,7 +6,7 @@ globalThis.Logic = (() => {
   const variable = s => /^[uvwxyz]\d*$/.test(s);
   const letters = /^[a-z]\d*$/;
   const upper = /^[A-Z]\d*$/;
-  const tokens = {'<->':'↔','<=>':'↔','->':'→','=>':'→','!=':'≠','⇔':'↔','≡':'↔','~':'¬','!':'¬','∼':'¬','&':'∧','•':'∧','@':'∀','$':'∃','|':'↑','⊃':'→','＄':'∃'};
+  const tokens = {'<->':'↔','<=>':'↔','->':'→','=>':'→','!=':'≠','⇔':'↔','≡':'↔','⇒':'→','~':'¬','!':'¬','∼':'¬','&':'∧','^':'∧','•':'∧','@':'∀','$':'∃','|':'↑','⊃':'→','＄':'∃'};
   const subs='₀₁₂₃₄₅₆₇₈₉';
   function syntax(pos,message) {
     const err = new Error((pos+1)+'번째 위치 · '+message);
@@ -60,6 +60,16 @@ globalThis.Logic = (() => {
       }
       return at(j)==='='||at(j)==='≠';
     }
+    function startsFormula(offset) {
+      // In Pv(Q & R), v is disjunction. In Rv(a,b), v(a,b) is a term.
+      // Parentheses can also enclose the left term of an identity.
+      while(at(offset)==='(') {
+        if(startsIdentity(offset))return true;
+        offset++;
+      }
+      const first=at(offset);
+      return upper.test(first)||['¬','∀','∃','⊥','[','{'].includes(first)||startsIdentity(offset);
+    }
     function term() {
       if(at()==='('){take();const nested=term();expect(')');return nested;}
       const pos=t[i].pos;
@@ -98,7 +108,7 @@ globalThis.Logic = (() => {
         let afterComma=false;
         if(wrapped)take();
         while(letters.test(at())||/^\d+$/.test(at())||(wrapped&&at()==='(')) {
-          if(!wrapped&&!afterComma&&at()==='v' && (upper.test(at(1))||['¬','∀','∃','⊥','[','{','('].includes(at(1)) || startsIdentity(1))) break;
+          if(!wrapped&&!afterComma&&at()==='v'&&startsFormula(1))break;
           args.push(term());
           afterComma=false;
           if(at()===','){
@@ -148,6 +158,14 @@ globalThis.Logic = (() => {
   }
   function checkedFormula(s,vocabulary){const f=reader(s,vocabulary).formula();signature(f);return f;}
   function parse(s){return checkedFormula(s);}
+  function parseInContext(raw,formulas){
+    const vocabulary={predicates:{},numbers:new Set()};
+    for(const formula of formulas){
+      const sig=signature(formula);Object.assign(vocabulary.predicates,sig.predicates);
+      for(const constant of sig.constants)if(/^\d+$/.test(constant))vocabulary.numbers.add(constant);
+    }
+    return checkedFormula(raw,vocabulary);
+  }
   const term=s=>reader(s).term();
   function names(f){const r=new Set();visit(f,null,(t,scope)=>{if(!t.args.length&&!scope.includes(t.name))r.add(t.name);});return r;}
   const free=f=>new Set([...names(f)].filter(variable));
@@ -395,13 +413,8 @@ globalThis.Logic = (() => {
     try{answers=(Array.isArray(targets)?targets:[targets]).map(x=>typeof x==='string'?parse(x):x);}
     catch(e){return result('review','등록된 정답의 표기를 확인해야 합니다.');}
     if(!answers.length)return result('review','비교할 번역 예시가 없습니다.');
-    const vocabulary={predicates:{},numbers:new Set()};
-    for(const a of answers){
-      const sig=signature(a);Object.assign(vocabulary.predicates,sig.predicates);
-      for(const c of sig.constants)if(/^\d+$/.test(c))vocabulary.numbers.add(c);
-    }
     let f;
-    try{f=checkedFormula(raw,vocabulary);}catch(e){return result('incorrect',e.message,{pos:e.pos});}
+    try{f=parseInContext(raw,answers);}catch(e){return result('incorrect',e.message,{pos:e.pos});}
     const open=free(f);
     if(open.size&&answers.every(a=>!free(a).size)){
       let pos;
@@ -434,5 +447,5 @@ globalThis.Logic = (() => {
       b.addEventListener('click',()=>{const el=typeof input==='function'?input():input;if(!el||el.readOnly)return;el.focus();el.setRangeText(insert,el.selectionStart,el.selectionEnd,'end');el.dispatchEvent(new Event('input',{bubbles:true}));});container.append(b);
     }
   }
-  return {parse,term,print,printTerm,compactNotation,same,free,names,subst,signature,visit,termLeaves,treeKey,variable,evaluate,grade,modelText,paraphrase,renderKeyboard};
+  return {parse,parseInContext,term,print,printTerm,compactNotation,same,free,names,subst,signature,visit,termLeaves,treeKey,variable,evaluate,grade,modelText,paraphrase,renderKeyboard};
 })();

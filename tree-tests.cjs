@@ -36,6 +36,79 @@ test('Branch references, split order, closures and duplicate checks',()=>{
   close(b,2,2,4);close(b,3,3,5);
   assert.throws(()=>close(b,2,2,4),/판정이 끝난/);
 });
+test('All nine propositional rules create the right formulas in their own segments',()=>{
+  for(const [ascii,unicode,rule,groups] of [
+    ['P&Q','P∧Q','and',[['P','Q']]],
+    ['~(P v Q)','¬(P∨Q)','nor',[['~P','~Q']]],
+    ['~(P->Q)','¬(P→Q)','nimp',[['P','~Q']]],
+    ['~~P','¬¬P','nn',[['P']]],
+    ['P v Q','P∨Q','or',[['P'],['Q']]],
+    ['P->Q','P→Q','imp',[['~P'],['Q']]],
+    ['~(P&Q)','¬(P∧Q)','nand',[['~P'],['~Q']]],
+    ['P<->Q','P↔Q','iff',[['P','Q'],['~P','~Q']]],
+    ['~(P<->Q)','¬(P↔Q)','niff',[['P','~Q'],['~P','Q']]]
+  ]){
+    for(const spelling of [ascii,unicode]){
+      const b=root('(['+spelling+'])'),first=b.rows[0];
+      assert.equal(T.ruleFor(first.ast),rule);
+      split(b,1,rule,groups);
+      const leaves=b.branches.filter(branch=>!branch.children.length);
+      assert.equal(leaves.length,groups.length);
+      leaves.forEach((leaf,i)=>{
+        const added=leaf.rows.map(id=>b.rows[id-1]).filter(row=>row.source===1);
+        assert.deepEqual(added.map(row=>Logic.print(row.ast)),groups[i]);
+        assert.ok(added.every(row=>row.rule===rule));
+        assert.equal(T.openProblem(T.scope(b,leaf.id)),'');
+        assert.throws(()=>split(b,1,rule,groups,'',leaf.id),/이미 분해/);
+      });
+    }
+  }
+});
+test('A common formula can be decomposed independently on every descendant path',()=>{
+  const b=root('R v S','~(P v Q)','U v V');
+  split(b,1,'or',[['R'],['S']]);
+  split(b,2,'nor',[['~P','~Q']],'',2);
+  split(b,3,'or',[['U'],['V']],'',2);
+  const lineIds=id=>T.scope(b,id).rows.map(row=>row.id);
+  assert.deepEqual(lineIds(3),[1,2,3,5]);
+  assert.deepEqual(lineIds(4),[1,2,3,4,6,7,8]);
+  assert.deepEqual(lineIds(5),[1,2,3,4,6,7,9]);
+  for(const child of [4,5]) {
+    assert.throws(()=>split(b,2,'nor',[['~P','~Q']],'',child),/이미 분해/);
+    assert.equal(T.openProblem(T.scope(b,child)),'');
+  }
+  const before=JSON.stringify(b);
+  assert.throws(()=>split(b,2,'nor',[['~P'],['~Q']],'',3),/같은 가지/);
+  assert.equal(JSON.stringify(b),before,'Rejecting a split must leave every row and completion flag untouched');
+  assert.match(T.openProblem(T.scope(b,3)),/2행/);
+  split(b,2,'nor',[['~Q','~P']],'',3);
+  assert.deepEqual(lineIds(3),[1,2,3,5,10,11]);
+  assert.deepEqual(lineIds(4),[1,2,3,4,6,7,8]);
+});
+test('Quantified negations with binary functions and identity decompose structurally',()=>{
+  const formula='~@x(Ff(x,a) v f(x,a)!=a)', b=root(formula);
+  split(b,1,'nall',[['∃y ¬(F(f(y,a)) ∨ f(y,a)≠a)']]);
+  assert.throws(()=>split(b,2,'ex',[['~(Ff(a,a) v f(a,a)!=a)']],'a'),/새 이름/);
+  split(b,2,'ex',[['~(Ff(b,a) v f(b,a)!=a)']],'b');
+  split(b,3,'nor',[['~F(f(b,a))','~~(f(b,a)=a)']]);
+  split(b,5,'nn',[['f(b,a)=a']]);
+  split(b,6,'eq',[['~Fa']],'',1,4);
+  assert.equal(T.openProblem(T.scope(b,1)),'');
+});
+test('Numeric names in a decomposed formula use its declared predicate arity',()=>{
+  const initial=['∀x(Px ∧ Gf(x))','0=0'];
+  const q={treeTask:'consistency',premises:initial};
+  const actions=[
+    {kind:'expand',branch:1,row:1,rule:'all',term:'0',groups:[['P0 & Gf(0)']]},
+    {kind:'expand',branch:1,row:3,rule:'and',groups:[['P0','Gf(0)']]}
+  ];
+  const b=T.replay(q,'main',{initial,actions});
+  assert.equal(Logic.same(b.rows[3].ast,Logic.parse('P(0)')),true);
+  assert.deepEqual([...T.scope(b,1).sig.predicates],[['P',1],['G',1]]);
+  const indexed=root('P₀ & P(0)');
+  split(indexed,1,'and',[['P₀','P(0)']]);
+  assert.deepEqual([...T.scope(indexed,1).sig.predicates],[['P0',0],['P',1]]);
+});
 test('Fresh witnesses scoped to a branch; universal term ledger inherits well',()=>{
   const b=root('A v B','$xFx','@xGx','Ha');
   split(b,3,'all',[['Ga']],'a');
@@ -54,6 +127,15 @@ test('Fresh witnesses scoped to a branch; universal term ledger inherits well',(
 test('Vacuous existential tracks a used name even when absent in its instance',()=>{
   const b=root('$xA','$yB');split(b,1,'ex',[['A']],'a');
   assert.throws(()=>split(b,2,'ex',[['B']],'a'),/새 이름/);
+});
+test('An existential needs a fresh name; a function symbol is not itself a name',()=>{
+  const b=root('∃x Fx','∃y Gy','Hf(a)');
+  assert.throws(()=>split(b,1,'ex',[['Fa']],'a'),/새 이름/);
+  assert.throws(()=>split(b,1,'ex',[['Ff(a)']],'f(a)'),/새 이름/);
+  split(b,1,'ex',[['Ff']],'f');
+  assert.throws(()=>split(b,2,'ex',[['Gf']],'f'),/새 이름/);
+  const sig=T.scope(b,1).sig;
+  assert.ok(sig.constants.has('f')&&sig.functions.get('f')===1);
 });
 test('Ground subterms and recursive growth are tracked before marking open',()=>{
   const b=root('@xGx','Ff(g(a))');

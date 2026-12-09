@@ -70,13 +70,14 @@
     }
     return true;
   }
-  function parseSentence(s) {
-    const f = L().parse(String(s || ''));
+  function parseSentence(s,context) {
+    const raw=String(s || '');
+    const f=context ? L().parseInContext(raw,context) : L().parse(raw);
     if (L().free(f).size) fail('자유 변항이 남아 있습니다. 가지에는 모든 변항이 구속된 문장을 적으세요.');
     return f;
   }
   function roots(q, phase) {
-    const ps = (q.premises || []).map(parseSentence);
+    const ps = (q.premises || []).map(s=>parseSentence(s));
     if (q.treeTask === 'classification') {
       const g = parseSentence(q.goal);
       return [phase === 'negative' ? not(g) : g];
@@ -94,7 +95,7 @@
     branch.rows.push(id);
   }
   function setup(q,phase,initial) {
-    const expected=roots(q,phase), actual=initial.map(parseSentence);
+    const expected=roots(q,phase), actual=initial.map(s=>parseSentence(s,expected));
     if (!sameBag(actual,expected,L().same)) {
       fail(q.treeTask==='validity' || !q.treeTask ? '시작 문장을 확인하세요. 각 전제는 그대로 쓰고 결론 전체에 부정을 한 번 붙입니다.' : '선택한 나무의 시작 문장이 문제에서 요구하는 식과 다릅니다.');
     }
@@ -216,23 +217,31 @@
     if(rule==='all'||rule==='ex') {
       t=L().term(String(a.term || '').trim()); tk=termKey(t);
       if(!ground(t)) fail('대체예에는 자유 변항이 없는 닫힌 항이 필요합니다.');
-      if(rule==='ex' && (t.args.length || ctx.sig.terms.has(tk) || ctx.sig.functions.has(tk))) fail('∃ 규칙은 이 가지에서 처음 쓰는 새 이름을 요구합니다. 기존 이름이나 함수 항을 증인으로 쓸 수 없습니다.');
+      if(rule==='ex' && (t.args.length || ctx.sig.constants.has(tk))) fail('∃ 규칙은 이 가지에서 처음 쓰는 새 이름을 요구합니다. 기존 이름이나 함수 항을 증인으로 쓸 수 없습니다.');
       if(rule==='all' && ctx.sig.terms.size && !ctx.sig.terms.has(tk)) fail('∀ 규칙에는 이 가지에 등장한 이름 또는 닫힌 항을 선택하세요.');
       if(rule==='all' && !ctx.sig.terms.size && t.args.length) fail('가지에 이름이 없을 때는 우선 새 이름 하나를 도입하세요.');
       if(rule==='all' && prior.some(s=>s.term===tk)) fail('이 보편 양화 문장은 이미 같은 항으로 예화했습니다.');
     }
-    if(!Array.isArray(a.groups)||a.groups.length<1||a.groups.length>2) fail('같은 가지에 적을지 두 가지로 나눌지 선택하세요.');
-    const groups=a.groups.map(g=>g.map(parseSentence));
+    if(!Array.isArray(a.groups)||a.groups.length<1||a.groups.length>2||a.groups.some(g=>!Array.isArray(g))) fail('같은 가지에 적을지 두 가지로 나눌지 선택하세요.');
+    const expected=rule==='eq'?null:children(rule,r.ast,t);
+    if(expected) {
+      if(a.groups.length!==expected.length) fail(expected.length===2?'이 규칙의 두 가능성은 서로 다른 가지로 분기합니다.':'이 규칙의 결과는 모두 같은 가지에 적습니다.');
+      if(!sameBag(a.groups,expected,(given,wanted)=>given.length===wanted.length)) {
+        const where=expected.length===1?'같은 가지에 ':'왼쪽과 오른쪽 가지에 각각 ';
+        fail(ruleLabels[rule]+' 규칙은 '+where+'문장 '+expected[0].length+'개를 추가합니다.');
+      }
+    }
+    const branchFormulas=ctx.rows.map(row=>row.ast);
+    const context=expected?branchFormulas.concat(expected.flat()):branchFormulas;
+    const groups=a.groups.map(group=>group.map(s=>parseSentence(s,context)));
     if(rule==='eq') {
       const target=rowIn(ctx,a.other);
       if(groups.length!==1 || groups[0].length!==1 || !equalityChange(target.ast,groups[0][0],r.ast.a,r.ast.b)) fail('교체할 행의 연결사와 술어를 유지하고, 동일성의 한쪽 항이 있는 위치만 다른 쪽 항으로 바꾸세요.');
       if(ctx.rows.some(line=>L().same(line.ast,groups[0][0]))) fail('교체 결과가 이미 이 가지 위에 있습니다.');
     } else {
-      const expected=children(rule,r.ast,t);
-      if(groups.length!==expected.length) fail(expected.length===2?'이 규칙의 두 가능성은 서로 다른 가지로 분기합니다.':'이 규칙의 결과는 모두 같은 가지에 적습니다.');
-      if(!sameBag(groups,expected,(x,y)=>sameBag(x,y,L().same))) fail('분해식이 맞지 않습니다. 각 가지의 문장 수와 부정의 위치, 대체한 항을 확인하세요.');
+      if(!sameBag(groups,expected,(x,y)=>sameBag(x,y,L().same))) fail('분해식이 맞지 않습니다. 각 문장의 주 연결사와 부정의 위치, 대체한 항을 확인하세요.');
     }
-    signature([...ctx.rows.map(r=>r.ast),...groups.flat()]);
+    signature([...branchFormulas,...groups.flat()]);
     ctx.branch.steps.push({row:r.id,rule,term:tk,before:board.rows.length,other:rule==='eq'?Number(a.other):null});
     for(const group of groups) {
       let dest=ctx.branch;
@@ -379,6 +388,48 @@
   const tabNames={positive:'문장 S',negative:'부정 ~S',main:'진리나무'};
   const originalSigns={and:'&',nor:'~v',nimp:'~->',nn:'~~',nand:'~&',or:'v',imp:'->',iff:'<->',niff:'~<->'};
   const ruleSign=k=>originalSigns[k]||(ruleLabels[k]||k).split(' · ')[0];
+  const forkRules=new Set(['or','imp','nand','iff','niff','stroke']);
+  // Each field describes one path. A top-level comma can also belong to
+  // compact predicate notation, so split only between two complete formulas.
+  function branchEntries(value){
+    const text=value.trim().replace(/[（），；［］｛｝]/g,c=>c.normalize('NFKC'));
+    if(!text)return [];
+    if(!/[,;\r\n]/.test(text))return [text];
+    if(text.length>5100)fail('한 가지에 입력하는 각 문장은 2,500자 이내로 적으세요.');
+    const opens={'(':')','[':']','{':'}'},stack=[],pairs=new Map(),separators=[];
+    for(let i=0;i<text.length;i++){
+      const c=text[i];
+      if(opens[c])stack.push(i);
+      else if(')]}'.includes(c)){
+        const start=stack.pop();
+        if(start===undefined||opens[text[start]]!==c)return [text];
+        pairs.set(start,i);
+      }else if(',;\r\n'.includes(c))separators.push({i,depth:stack.length,c});
+    }
+    if(stack.length)return [text];
+    let start=0,end=text.length-1,depth=0;
+    while(pairs.get(start)===end){
+      start++;end--;depth++;
+      while(start<=end&&/\s/.test(text[start]))start++;
+      while(start<=end&&/\s/.test(text[end]))end--;
+    }
+    const cuts=separators.filter(s=>s.depth===depth&&s.i>=start&&s.i<=end);
+    if(!cuts.length)return [text];
+    const semicolons=cuts.filter(s=>s.c===';');
+    if(semicolons.length){
+      const parts=[];
+      for(const {i} of semicolons){parts.push(text.slice(start,i).trim());start=i+1;}
+      parts.push(text.slice(start,end+1).trim());
+      return parts.filter(Boolean);
+    }
+    const isFormula=s=>{try{L().parse(s);return true;}catch{return false;}};
+    if(isFormula(text))return [text];
+    for(const {i} of cuts){
+      const left=text.slice(start,i).trim(),right=text.slice(i+1,end+1).trim();
+      if(isFormula(right)&&isFormula(left))return [left,right];
+    }
+    return [text]; // Let the formula parser report the student's syntax error.
+  }
   function emptyModel(size) {
     return {domain:Array.from({length:size},(_,i)=>String(i+1)),constants:{},functions:{},predicates:{}};
   }
@@ -563,7 +614,7 @@
       return '<form id="treeStartForm" class="tree-work"><h3>시작 문장 작성</h3>'+labels+'<button type="submit" id="treeStart" class="primary">시작식 확인 · 나무 시작</button>'+(!opts.exam?' <button type="button" class="tree-button" id="treeAutomatic">제시된 시작식 사용</button>':'')+'</form>';
     }
     function quickGuide(){
-      const guide=opts.exam?'<p>분해할 줄과 규칙을 고르고 입력하세요. 같은 가지의 문장은 세미콜론으로 구분합니다. 닫기에는 같은 가지의 행 번호를 입력합니다.</p>':'<ol><li>아래 나무에서 작업할 <b>끝 가지</b>를 선택하세요.</li><li>분해할 줄과 규칙을 고르고 분해 결과를 입력하세요. 같은 가지의 문장은 <code>A; B</code>처럼 세미콜론으로 구분합니다.</li><li>가지치기 규칙은 왼쪽·오른쪽을 모두 입력합니다. 예: <code>A → B</code>는 왼쪽 <code>~A</code>, 오른쪽 <code>B</code>입니다.</li><li>모순이 있으면 두 줄을 인용해 ×로 닫으세요. 더 분해할 문장도 모순도 없으면 ○로 표시하세요.</li><li>마지막으로 판정을 고르세요. 열린 가지가 있으면 진리값도 입력합니다.</li></ol><p>줄 번호는 나무 전체에서 고유합니다. ✓는 선택한 가지에서 분해를 마쳤다는 뜻입니다. 공통 줄을 한쪽 가지에서만 분해했다면 다른 쪽에서도 분해해야 합니다.</p>';
+      const guide=opts.exam?'<p>분해할 줄과 규칙을 고르고 입력하세요. 같은 가지의 문장은 쉼표나 세미콜론으로 구분합니다. 닫기에는 같은 가지의 행 번호를 입력합니다.</p>':'<ol><li>아래 나무에서 작업할 <b>끝 가지</b>를 선택하세요.</li><li>분해할 줄과 규칙을 고르고 분해 결과를 입력하세요. 같은 가지의 두 문장은 왼쪽 칸에 <code>A, B</code> 또는 <code>A; B</code>처럼 씁니다.</li><li>가지치기 규칙은 왼쪽·오른쪽을 모두 입력합니다. 예: <code>A → B</code>는 왼쪽 <code>~A</code>, 오른쪽 <code>B</code>입니다.</li><li>모순이 있으면 두 줄을 인용해 ×로 닫으세요. 더 분해할 문장도 모순도 없으면 ○로 표시하세요.</li><li>마지막으로 판정을 고르세요. 열린 가지가 있으면 진리값도 입력합니다.</li></ol><p>줄 번호는 나무 전체에서 고유합니다. ✓는 선택한 가지에서 분해를 마쳤다는 뜻입니다. 공통 줄을 한쪽 가지에서만 분해했다면 다른 쪽에서도 분해해야 합니다.</p>';
       const manual=!opts.exam&&current().initial&&!current().actions.length?'<button type="button" id="treeManual" class="tree-button">시작식 직접 쓰기</button>':'';
       const recover=current().buffer.parkedRight&&!current().buffer.right?'<button type="button" id="treeRecoverRight" class="tree-button">이전 오른쪽 가지 초안 복원</button>':'';
       return '<details class="tree-quick"'+(quickOpen?' open':'')+'><summary>처음이라면 · 진리나무 입력 방법</summary>'+guide+manual+recover+'</details>';
@@ -580,7 +631,7 @@
       return '<div class="proof-heading"><h3>나의 진리나무</h3><span>SM = 집합의 원소 · × 닫힘 · ○ 열림</span></div><div id="treeCanvas" class="tree-scroll" aria-label="진리나무">'+diagram(board,p.selected,q,d.phase)+'</div>'+
         '<div class="tree-work"><label for="treeBranch">작업할 끝 가지<select id="treeBranch">'+leafOptions+'</select></label><p class="tree-caption">아래 줄은 선택한 가지의 조상 줄을 포함합니다. 형제 가지의 줄은 사용할 수 없습니다.</p><div id="treePath" class="tree-path">'+ctx.rows.map(pathRow).join('')+'</div>'+
         '<form id="treeExpand"><div class="tree-inputs"><label for="treeLine">분해할 줄<select id="treeLine" required'+disabled+'>'+option('','분해할 줄 선택',buf.row)+pending.map(r=>option(r.id,r.id+'. '+L().print(r.ast),buf.row)).join('')+'</select></label><label for="treeRule">분해 규칙<select id="treeRule" required'+disabled+'>'+option('','규칙 선택',buf.rule)+origRuleOrder.map(k=>option(k,ruleSign(k)+' · '+ruleLabels[k].split(' · ')[1],buf.rule)).join('')+'</select></label></div>'+extra+
-        '<div class="tree-inputs"><label for="treeLeft">같은 가지 / 왼쪽 가지<input id="treeLeft" placeholder="예: A; ~B" autocomplete="off" spellcheck="false" required value="'+esc(buf.left)+'"'+disabled+'></label><label for="treeRight">오른쪽 가지 · 가지치기일 때만<input id="treeRight" placeholder="예: ~A; B" autocomplete="off" spellcheck="false" value="'+esc(buf.right)+'"'+disabled+'></label></div><p class="tree-caption">~ &amp; v -&gt; &lt;-&gt; 및 ¬ ∧ ∨ → ↔ 사용 가능 · 문장 사이는 ;</p><button class="primary" type="submit"'+disabled+'>분해 확인 &amp; 추가 ↗</button></form>'+
+        '<div class="tree-inputs"><label for="treeLeft">같은 가지 / 왼쪽 가지<input id="treeLeft" placeholder="예: A, ~B" autocomplete="off" spellcheck="false" required value="'+esc(buf.left)+'"'+disabled+'></label><label for="treeRight">오른쪽 가지 · 가지치기일 때만<input id="treeRight" placeholder="예: ~A; B" autocomplete="off" spellcheck="false" value="'+esc(buf.right)+'"'+disabled+'></label></div><p class="tree-caption">같은 가지의 두 식은 쉼표(,) 또는 세미콜론(;)으로 구분합니다. ~ &amp; v -&gt; &lt;-&gt; 및 ¬ ∧ ∨ → ↔ 사용 가능</p><button class="primary" type="submit"'+disabled+'>분해 확인 &amp; 추가 ↗</button></form>'+
         '<form id="treeCloseForm" class="tree-close"><label for="treeCloseRefs">모순인 두 줄<input id="treeCloseRefs" placeholder="예: 2,7" autocomplete="off" required value="'+esc(buf.closeRefs)+'"'+closeDisabled+'></label><button class="tree-button" type="submit"'+closeDisabled+'>× 가지 닫기</button><button class="tree-button" type="button" id="treeOpen"'+closeDisabled+'>○ 열린 가지 표시</button></form><button class="secondary" type="button" id="treeUndo"'+(!p.actions.length?' disabled':'')+'>↶ 직전 작업 되돌리기</button></div>';
     }
     function eligibleModelLeaf(b){
@@ -685,8 +736,7 @@
           setup(q,d.phase,buf.roots);p.initial=buf.roots.slice();p.autoStart=false;p.manualEntry=true;
           setMessage('시작 문장을 기록했습니다.');changed();render();
         }else if(e.target.id==='treeExpand'){
-          const split=s=>String(s||'').split(/[;；\r\n]+/).map(v=>v.trim()).filter(Boolean);
-          const left=split($('treeLeft').value),right=split($('treeRight').value);
+          const left=branchEntries($('treeLeft').value),right=branchEntries($('treeRight').value);
           rememberAction({kind:'expand',branch:p.selected,row:Number($('treeLine').value),rule:$('treeRule').value,other:Number($('treeOther')?.value||0),term:$('treeTerm')?.value||'',groups:right.length?[left,right]:[left]});
         }else if(e.target.id==='treeCloseForm'){
           const refs=$('treeCloseRefs').value.trim();
@@ -744,7 +794,15 @@
       try{
         let redraw=false;
         if(t.id==='treeBranch'){selectBranch(Number(t.value));p.modelBranch=Number(t.value);setMessage('');redraw=true;}
-        else if(controls[t.id]){buf[controls[t.id]]=t.value;redraw=t.id==='treeRule';}
+        else if(controls[t.id]){
+          if(t.id==='treeRule'){
+            const wasFork=forkRules.has(buf.rule),isFork=forkRules.has(t.value);
+            if(wasFork&&!isFork&&buf.right){buf.parkedRight=buf.right;buf.right='';}
+            else if(isFork&&!wasFork&&!buf.right&&buf.parkedRight){buf.right=buf.parkedRight;buf.parkedRight='';}
+            redraw=true;
+          }
+          buf[controls[t.id]]=t.value;
+        }
         else if(t.id==='treeAnswer'){d.choice=t.value;redraw=true;}
         else if(t.id==='treeModelBranch'){p.modelBranch=Number(t.value);redraw=true;}
         else if(t.id==='treeOrderDomain')d.orderDomain=t.value;
@@ -762,7 +820,12 @@
       if(!['treeLeft','treeRight'].includes(e.target.id))return;
       const text=e.clipboardData?.getData('text/plain')||'';
       if(!/[\r\n]/.test(text))return;
-      e.preventDefault();const t=e.target;t.setRangeText(text.replace(/\r\n|\r|\n/g,'; '),t.selectionStart,t.selectionEnd,'end');onInput({target:t});
+      e.preventDefault();
+      try{
+        const t=e.target,entries=branchEntries(text);
+        t.setRangeText(entries.map(s=>s.replace(/\r\n|\r|\n/g,' ')).join('; '),t.selectionStart,t.selectionEnd,'end');
+        onInput({target:t});
+      }catch(err){reportError(err);}
     }
     container.onsubmit=onSubmit;container.onclick=onClick;container.oninput=onInput;container.onchange=onChange;container.onpaste=onPaste;
     container.onkeydown=e=>{

@@ -97,8 +97,43 @@ test('the keyboard letter v is an argument or disjunction according to its posit
     ['Lx,v', 'L(x,v)'],
     ['Lx,v v Q', 'L(x,v) ∨ Q'],
     ['Lvxvf(a)=b', 'L(v,x) ∨ f(a)=b'],
-    ['Pv v (v=a)', 'P(v) ∨ v=a']
+    ['Pv v (v=a)', 'P(v) ∨ v=a'],
+    ['Rv(a,b)g(c,d)', 'R(v(a,b),g(c,d))'],
+    ['Pav(f(a,b),c)', 'P(a,v(f(a,b),c))'],
+    ['Pv((a))', 'P(v(a))'],
+    ['Pv((a))=b', 'P ∨ a=b'],
+    ['Pv((f(a,b))=c)', 'P ∨ f(a,b)=c'],
+    ['∀v[Rvf(v,a)v((Qv ∧ Rvv))]', '∀v(R(v,f(v,a)) ∨ (Q(v) ∧ R(v,v)))']
   ]) sameFormula(typed, target);
+});
+
+test('tree principal connectives survive mixed notation and nested parentheses', () => {
+  for(const [typed,target] of [
+    ['[P^Q]', 'P∧Q'],
+    ['∼{PvQ}', '¬(P∨Q)'],
+    ['!(P⇒Q)', '¬(P→Q)'],
+    ['~~P','¬¬P'],
+    ['Pv(Q&R)','P∨(Q∧R)'],
+    ['P=>Q','P→Q'],
+    ['~(P＆Q)','¬(P∧Q)'],
+    ['P<=>Q','P↔Q'],
+    ['~(P<->Q)','¬(P⇔Q)'],
+    ['P|Q','P↑Q'],
+    ['~[(@x)(Rxf(a,b)⇒($y)[g(x,y)!=f(a,b)^Py])]',
+      '¬∀x(R(x,f(a,b))→∃y(¬(g(x,y)=f(a,b))∧P(y)))']
+  ]) sameFormula(typed,target);
+  for(const raw of ['~[P & (Q v R]','[P∧Q)','~(P<->)','P & & Q']){
+    assert.throws(()=>Logic.parse(raw),e=>Number.isInteger(e.pos)&&e.pos>=0&&e.pos<=raw.length,raw);
+  }
+});
+
+test('numeric tree instances resolve in the exercise vocabulary; indexed symbols retain their meaning', () => {
+  const numeric=Logic.parse('P(0) & L(0,f(a,b))'),indexed=Logic.parse('P₀');
+  assert.ok(Logic.same(Logic.parseInContext('P0 & L0f(a,b)',[numeric]),numeric));
+  assert.ok(Logic.same(Logic.parseInContext('P₀',[numeric]),indexed));
+  assert.ok(Logic.same(Logic.parseInContext('P0',[numeric,indexed]),indexed));
+  assert.ok(Logic.same(Logic.parseInContext('P 0',[numeric,indexed]),Logic.parse('P(0)')));
+  assert.ok(Logic.same(Logic.parse('P0'),indexed));
 });
 
 test('copied mathematical letters, full-width Latin and punctuation, and invisible spaces', () => {
