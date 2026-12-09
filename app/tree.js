@@ -436,11 +436,21 @@
       if(field?.matches('input,textarea')) return field;
       return container.querySelector('.tt-entry input[type=text],.tt-entry textarea');
     }
+    const branchFields=['row','rule','shape','left','right','term','other','closeRow','closeOther'];
+    function selectBranch(id) {
+      const p=doc(),buf=p.buffer;
+      if(p.selected===id) return;
+      buf.branchInputs??={};
+      buf.branchInputs[p.selected]=Object.fromEntries(branchFields.map(k=>[k,buf[k]||'']));
+      for(const k of branchFields) buf[k]=buf.branchInputs[id]?.[k]||'';
+      p.selected=id;
+      save();
+    }
     function refreshBoard() {
       board=replay(q,d.phase,doc());
       if(!board) {ctx=null;return;}
       let b=board.branches[doc().selected-1];
-      if(!b || b.children.length) {b=board.branches.find(x=>!x.children.length&&x.state==='working')||board.branches.find(x=>!x.children.length); doc().selected=b.id;}
+      if(!b || b.children.length) {b=board.branches.find(x=>!x.children.length&&x.state==='working')||board.branches.find(x=>!x.children.length); selectBranch(b.id);}
       ctx=scope(board,b.id);
     }
     function chart(id) {
@@ -453,7 +463,11 @@
         if(r.ast.k==='all' && used.length) flag=used.map(s=>esc(s.term)).join(', ');
         else if(used.length && r.ast.k!=='eq') flag='✓';
         const from=r.source ? r.source+' · '+(ruleLabels[r.rule]||r.rule).split(' · ')[0] : '시작';
-        return '<div class="tt-line"><span class="tt-no">'+n+'</span><span class="tt-formula">'+esc(L().print(r.ast))+'</span><span class="tt-cite">'+esc(from)+'</span>'+(flag?'<span class="tt-used" title="선택한 가지 기준">'+flag+'</span>':'')+'</div>';
+        const cells='<span class="tt-no">'+n+'</span><span class="tt-formula">'+esc(L().print(r.ast))+'</span><span class="tt-cite">'+esc(from)+'</span>'+(flag?'<span class="tt-used" title="선택한 가지 기준">'+flag+'</span>':'');
+        const p=doc(),buf=p.buffer;
+        if(!visible.has(n)||ctx.branch.state!=='working'||!['expand','close'].includes(p.tool)) return '<div class="tt-line">'+cells+'</div>';
+        const fields=p.tool==='close'?[buf.closeRow,buf.closeOther]:[buf.row], chosen=fields.some(value=>Number(value)===n);
+        return '<button type="button" class="tt-line tt-line-pick" data-tt-row="'+n+'" aria-label="'+n+'행 '+esc(L().print(r.ast))+' 선택" aria-pressed="'+chosen+'">'+cells+'</button>';
       }).join('');
       const end=b.children.length ? '' : '<button type="button" data-tt-branch="'+b.id+'" class="tt-leaf '+(selected?'selected ':'')+b.state+'" aria-pressed="'+selected+'">가지 '+b.id+' · '+stateNames[b.state]+(b.closure?' ('+b.closure.join(', ')+')':'')+'</button>';
       return '<div class="tt-node"><div class="tt-segment">'+rows+end+'</div>'+(b.children.length?'<div class="tt-fork">'+b.children.map(k=>'<div class="tt-arm">'+chart(k)+'</div>').join('')+'</div>':'')+'</div>';
@@ -517,9 +531,13 @@
       const phasesBar=phases.length>1?'<div class="tt-tools">'+phases.map(p=>'<button type="button" data-tt-phase="'+p+'" class="tt-btn '+(p===d.phase?'tt-chosen':'')+'" aria-pressed="'+(p===d.phase)+'">'+tabNames[p]+'</button>').join('')+'</div>':'';
       const choices={classification:[['true','필연적 참'],['false','필연적 거짓'],['contingent','우연적 참']],infinite:[['yes','무한히 자람'],['no','유한하게 종료']],consistency:[['consistent','일관적'],['inconsistent','비일관적']],equivalence:[['equivalent','동치'],['different','동치가 아님']],validity:[['valid','타당함'],['invalid','타당하지 않음']]};
       const helpers={classification:'필연적 참·거짓은 한쪽 나무의 폐쇄로, 우연적 참은 양쪽의 열린 가지로 보입니다.',infinite:'새로 생긴 이름이나 함수 항으로 다시 예화해 반복 구조를 확인하세요.',consistency:'주어진 문장들을 한 가지에 적고 동시에 참일 수 있는지 확인하세요.',equivalence:'두 식을 쌍조건문으로 연결하고 전체를 부정한 나무로 시작하세요.',validity:'전제와 결론의 부정에서 시작합니다. 타당하지 않다면 열린 가지를 만족하는 반례 모델도 만드세요.'};
-      const muted=opts.exam?'':'<p class="tt-help">'+helpers[mode]+'</p>';
-      const order=q.orderModel?'<section class="tt-row">'+selector('orderDomain','무한 모델의 도메인',option('','집합 선택',d.orderDomain)+option('N','자연수',d.orderDomain)+option('Z','정수',d.orderDomain))+selector('orderRelation','R(x, y)의 해석',option('','관계 선택',d.orderRelation)+[['lt','x < y'],['gt','x > y'],['le','x ≤ y'],['eq','x = y']].map(([k,v])=>option(k,v,d.orderRelation)).join(''))+'</section>':'';
-      container.innerHTML='<div class="tt-editor"><div class="tt-heading"><h3>진리나무 작업지</h3><span>'+esc(tabNames[d.phase])+'</span></div>'+muted+phasesBar+(board?'<div class="tt-canvas" role="region" aria-label="진리나무 그림" tabindex="0">'+chart(1)+'</div>'+actionForm():entryForm())+'<div data-tt-message role="status" aria-live="polite" class="tt-message '+tone+'">'+esc(notice)+'</div>'+order+'<div class="tt-final">'+selector('choice','최종 판정',option('','판정을 선택하세요',d.choice)+(choices[mode]||choices.validity).map(([v,l])=>option(v,l,d.choice)).join(''))+button('grade',opts.exam?'답안 저장':'나무 채점','tt-primary')+'</div></div>';
+      const muted=opts.exam?'':'<details class="tt-guide"><summary>나무 작성 방법</summary><p class="tt-help">'+helpers[mode]+'</p></details>';
+      const order=q.orderModel&&d.choice==='yes'?'<div class="tt-row tt-order">'+selector('orderDomain','무한 모델의 도메인',option('','집합 선택',d.orderDomain)+option('N','자연수',d.orderDomain)+option('Z','정수',d.orderDomain))+selector('orderRelation','R(x, y)의 해석',option('','관계 선택',d.orderRelation)+[['lt','x < y'],['gt','x > y'],['le','x ≤ y'],['eq','x = y']].map(([k,v])=>option(k,v,d.orderRelation)).join(''))+'</div>':'';
+      const leaves=board?.branches.filter(b=>!b.children.length)||[];
+      const picker=leaves.length>1?selector('branch','작업할 가지',leaves.map(b=>option(b.id,'가지 '+b.id+' · '+stateNames[b.state],doc().selected)).join('')):'';
+      const work=board?picker+'<div class="tt-canvas" role="region" aria-label="진리나무 그림" tabindex="0">'+chart(1)+'</div>'+actionForm():entryForm();
+      const verdict=selector('choice','최종 판정',option('','판정을 선택하세요',d.choice)+(choices[mode]||choices.validity).map(([v,l])=>option(v,l,d.choice)).join(''));
+      container.innerHTML='<div class="tt-editor"><div class="tt-heading"><h3>진리나무 작업지</h3><span>'+esc(tabNames[d.phase])+'</span></div>'+muted+phasesBar+work+'<div data-tt-message role="status" aria-live="polite" class="tt-message '+tone+'">'+esc(notice)+'</div><div class="tt-final">'+verdict+order+button('grade',opts.exam?'답안 저장':'나무 채점','tt-primary')+'</div></div>';
     }
     function getModel() {
       const buf=doc().buffer; buf.models??={};
@@ -572,8 +590,9 @@
     container.onchange=e=>{
       const t=e.target,data=t.dataset;
       if(data.ttField && t.matches('select')) {
+        if(data.ttField==='branch') {selectBranch(Number(t.value));alert('');render();container.querySelector('[data-tt-field="branch"]')?.focus();return;}
         updateField(data.ttField,t.value);
-        if(['rule','shape','domain'].includes(data.ttField)) render();
+        if(['rule','shape','domain','row','closeRow','closeOther'].includes(data.ttField)||(data.ttField==='choice'&&q.orderModel)) {render(); container.querySelector('[data-tt-field="'+data.ttField+'"]')?.focus();}
       } else if(data.ttConst){ getModel().constants[data.ttConst]=t.value;save(); }
       else if(data.ttFn){ const m=getModel();m.functions[data.ttFn]??={};m.functions[data.ttFn][data.ttT]=t.value;save(); }
       else if(data.ttZero){getModel().predicates[data.ttZero]=t.checked?[[]]:[];save();}
@@ -588,7 +607,17 @@
           return;
         } else if(x.ttAct) {invoke(x.ttAct);if(x.ttAct==='grade' && !container.querySelector('.tt-editor'))return;}
         else if(x.ttPhase){d.phase=x.ttPhase;alert('');save();}
-        else if(x.ttBranch) {doc().selected=Number(x.ttBranch);alert('');save();}
+        else if(x.ttBranch) {selectBranch(Number(x.ttBranch));alert('');}
+        else if(x.ttRow) {
+          const p=doc(),buf=p.buffer;
+          if(p.tool==='close') {
+            if(!buf.closeRow||buf.closeOther) {buf.closeRow=x.ttRow;buf.closeOther='';}
+            else if(buf.closeRow!==x.ttRow) buf.closeOther=x.ttRow;
+          } else buf.row=x.ttRow;
+          alert('');save();render();
+          container.querySelector(p.tool==='expand'?'[data-tt-field="rule"]':'[data-tt-row="'+x.ttRow+'"]')?.focus();
+          return;
+        }
         else if(x.ttTool) {doc().tool=x.ttTool;alert('');save();}
         else if(x.ttAddtuple||x.ttDeltuple) {
           const name=x.ttAddtuple||x.ttDeltuple, m=getModel();
@@ -605,8 +634,8 @@
       if(rerender) render();
     };
     container.onkeydown=e=>{
-      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)) {
-        e.preventDefault();(container.querySelector('.tt-entry .tt-primary')||container.querySelector('[data-tt-act="grade"]'))?.click();
+      if(!e.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)) {
+        e.preventDefault();(e.target.closest('.tt-final')?container.querySelector('[data-tt-act="grade"]'):container.querySelector('.tt-entry .tt-primary')||container.querySelector('[data-tt-act="grade"]'))?.click();
       }
     };
     try {prepare();render();}

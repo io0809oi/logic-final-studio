@@ -57,6 +57,11 @@
 .tt-node{display:flex;flex-flow:column;align-items:center}
 .tt-segment{display:grid;min-width:8rem;padding:.5rem .6rem;gap:.18rem;background:var(--tt-paper);border:1px solid var(--tt-stroke);border-radius:.55rem}
 .tt-line{display:flex;align-items:baseline;gap:.45rem;white-space:nowrap}
+.tt-editor .tt-line-pick{color:inherit;font:inherit;background:transparent;border:0;border-radius:.3rem;text-align:left;padding:0 .18rem;cursor:pointer}
+.tt-editor .tt-line-pick:is(:hover,[aria-pressed="true"]){background:var(--tt-tint);color:var(--tt-accent)}
+.tt-guide{font-size:.83rem;color:var(--tt-muted)}
+.tt-guide summary{cursor:pointer;width:fit-content}
+.tt-guide p{padding:.4rem 0 0}
 .tt-no,.tt-cite,.tt-used{font-size:.77rem}
 .tt-no{min-width:1.2rem;text-align:right;font-variant-numeric:tabular-nums}
 .tt-formula{flex:1;line-height:1.62}
@@ -81,4 +86,5 @@
 .tt-message.warn{border-color:var(--tt-warn);color:var(--tt-warn)}
 .tt-final{border-top:1px solid var(--tt-stroke);padding-top:.85rem;align-items:end}
 .tt-final .tt-label{flex:1;min-width:10rem}
+.tt-order{flex-basis:100%}
 @media(max-width:550px){.tt-row{grid-template-columns:1fr}.tt-editor{gap:.75rem}.tt-tools .tt-btn{font-size:.82rem;padding:.4rem .55rem}}

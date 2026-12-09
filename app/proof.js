@@ -235,10 +235,11 @@ globalThis.Proof = (() => {
     return {lines:meta,complete:Boolean(complete),goal};
   }
   function assess(q,draft) {
-    const rows=Array.isArray(draft)?draft:draft?.rows||[];
+    const rows=(Array.isArray(draft)?draft:draft?.rows||[]).slice();
+    while(rows.length>(q.premises?.length||0)&&!['formula','refs','rule','arbitrary'].some(k=>String(rows.at(-1)[k]||'').trim()))rows.pop();
     if(!rows.slice(q.premises?.length||0).some(row=>String(row.formula||'').trim()))return {status:'blank',fraction:0,reason:'전제 다음에 작성한 증명 행이 없습니다.'};
     try{
-      const {lines,complete}=analyze(q,draft);
+      const {lines,complete}=analyze(q,{...draft,rows});
       if(complete)return {status:'correct',fraction:1,reason:'모든 행의 규칙과 가정 범위를 확인했고, 본 증명에서 목표를 도출했습니다.'};
       const first=lines.find(x=>!x.ok);
       const milestones=(q.model||[]).filter(r=>!['Ass','Prem','Reit'].includes(rule(r.rule)) && r.formula);
@@ -249,10 +250,12 @@ globalThis.Proof = (() => {
       return {status:fraction>0?'partial':'incorrect',fraction,reason};
     }catch(e){return {status:'incorrect',fraction:0,reason:e.message};}
   }
-  function initial(q,exam){
-    const p=(q.premises||[]).map(formula=>({formula,rule:'Prem',refs:'',depth:0}));
+  function initial(q){
+    return (q.premises||[]).map(formula=>({formula,rule:'Prem',refs:'',depth:0}));
+  }
+  function scaffold(q){
+    const p=initial(q);
     const normalized=rows=>rows.map(r=>({...r,rule:rule(r.rule),refs:r.refs||'',depth:r.depth||0}));
-    if(exam)return p;
     if(Array.isArray(q.starter)&&q.starter.length){
       const extra=normalized(q.starter);
       return extra[0].rule==='Prem'?extra:[...p,...extra];
@@ -266,7 +269,7 @@ globalThis.Proof = (() => {
     return p;
   }
   function hint(q,draft,stage) {
-    const rows=draft?.rows||initial(q,false), model=q.model||[];
+    const rows=draft?.rows||initial(q), model=q.model||[];
     if(!model.length)return (q.hints||[])[Math.min(stage-1,(q.hints||[]).length-1)]||'목표 논리식의 주 연결사를 먼저 확인하세요.';
     const showRow=(r,i)=>(i+1)+'. '+('│ '.repeat(Number(r.depth||0)))+r.formula+'   '+(r.refs?r.refs+', ':'')+(labels[rule(r.rule)]||r.rule)+(r.arbitrary?' · 임의 '+r.arbitrary:'');
     if(stage>=4)return model.map(showRow).join('\n')+((q.solution||q.explanation)?'\n\n'+(q.solution||q.explanation):'');
@@ -281,11 +284,12 @@ globalThis.Proof = (() => {
     return '모범 풀이의 다음 행\n'+showRow(next,i);
   }
   const css=`
-    .proof-editor{--pe-line:var(--line,#d8deda);--pe-text:var(--text,inherit);font:inherit;color:inherit;min-width:0}
+    .proof-editor{--pe-line:var(--line,#d8deda);--pe-text:var(--text,inherit);font:inherit;color:inherit;min-width:0;container-type:inline-size}
     .proof-editor button,.proof-editor select,.proof-editor input{font:inherit;color:inherit}
     .proof-editor button{cursor:pointer}.proof-editor button:disabled{opacity:.45;cursor:default}
     .pe-summary,.pe-tools,.pe-keys,.pe-actions,.pe-picker{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
-    .pe-summary{justify-content:space-between;margin-bottom:.8rem}.pe-summary strong{font-size:1rem}
+    .pe-summary{justify-content:space-between;margin-bottom:.8rem}.pe-summary strong{font-size:1.15rem}
+    .pe-summary small{margin-left:auto;font-size:.82rem;color:var(--muted,#617265)}
     .proof-editor select,.pe-mini,.pe-tools button,.pe-keys button,.pe-actions button,.pe-picker button{border:1px solid var(--pe-line);border-radius:.5rem;background:transparent;padding:.45rem .65rem;line-height:1.3}
     .proof-editor option{background:Canvas;color:CanvasText}
     .pe-tools{margin:.65rem 0}.pe-tools small,.pe-legend{opacity:.72}.pe-legend{font-size:.84rem;line-height:1.5;margin:.6rem 0}
@@ -305,41 +309,72 @@ globalThis.Proof = (() => {
     .pe-picker{border:1px solid var(--pe-line);border-radius:.5rem;padding:.5rem;margin-top:.5rem}.pe-picker:empty{display:none}.pe-picker small{width:100%}
     .pe-picker button{font-size:.8rem}.pe-actions{justify-content:flex-end;margin-top:.8rem}
     .pe-actions .pe-submit{background:var(--accent,#185e49);border-color:transparent;color:#fff;font-weight:650}
+    .pe-actions .pe-advance{background:var(--accent2,#e0f0e8);color:var(--ink,inherit);border-color:var(--pe-line);font-weight:650}
+    .pe-line:focus-within{background:var(--soft,#f3f6f2)}.pe-line.pe-header:focus-within{background:none}
+    .pe-guided{display:flex;align-items:center;gap:.5rem;font-size:.84rem;color:var(--muted,#617265);margin:.4rem 0}
+    .pe-guided button{margin:0}.pe-guided:empty{display:none}
     .pe-message{font-size:.9rem;line-height:1.6;margin:.5rem 0;white-space:pre-wrap}.pe-focus-note{font-size:.8rem;opacity:.7}
-    @media(max-width:680px){.pe-line{min-width:32rem}.pe-tools small{width:100%}}
+    .pe-control{min-width:0}.pe-control>span{display:none}
+    @container(max-width:540px){.pe-line{min-width:0;grid-template-columns:1.4rem minmax(4.5rem,2fr) minmax(4.1rem,1fr) minmax(2.5rem,.6fr) 2rem 1.1rem;gap:.2rem;padding:.42rem .25rem}.pe-line input{padding:.32rem .2rem}.pe-tools small{width:100%}.pe-line .pe-x{padding:.2rem 0}}
+    @container(max-width:430px){
+      .pe-header.pe-line{display:none}
+      .pe-line{grid-template-columns:1.45rem minmax(0,1.25fr) minmax(0,.75fr) minmax(0,.65fr) 1.55rem;gap:.35rem .3rem;padding:.5rem .3rem}
+      .pe-num{grid-area:1/1}.pe-scope{grid-area:1/2/2/5}.pe-x{grid-area:1/5}
+      .pe-rule{grid-area:2/2}.pe-refs{grid-area:2/3}.pe-mark{grid-area:2/4}
+      .pe-control>span{display:block;font-size:.67rem;color:var(--muted,#617265);margin-bottom:.15rem}
+      .pe-premise .pe-control,.pe-premise .pe-x{display:none}
+      .pe-premise::after{content:'전제';grid-area:1/5;font-size:.66rem;color:var(--muted,#617265);text-align:center}
+    }
   `;
   function mount(container,q,opts={}){
     container.replaceChildren();
     const make=(tag,cls='',txt='')=>{const e=document.createElement(tag);if(cls)e.className=cls;e.textContent=txt;return e;};
     if(!document.getElementById('proof-editor-style')){const style=make('style','',css);style.id='proof-editor-style';document.head.append(style);}
     const root=make('section','proof-editor');container.append(root);
-    const saved=opts.draft||{};
-    const rows=(Array.isArray(saved.rows)?saved.rows:initial(q,opts.exam)).map(r=>({...r,rule:rule(r.rule),depth:Number(r.depth||0),refs:Array.isArray(r.refs)?r.refs.join(','):String(r.refs||'')}));
+    let saved=opts.draft||{};
+    const premCount=q.premises?.length||0;
+    const template=opts.exam?[]:scaffold(q);
+    const normalize=rows=>rows.map(r=>({formula:r.formula||'',rule:rule(r.rule),depth:Number(r.depth||0),refs:Array.isArray(r.refs)?r.refs.join(','):String(r.refs||''),arbitrary:r.arbitrary||''}));
+    // Old versions saved an untouched answer template just by opening a low-level exercise.
+    if(!opts.exam&&!saved.editorVersion&&Array.isArray(saved.rows)&&template.length>premCount
+      &&saved.nextDepth===(template.at(-1)?.depth||0)&&saved.mode===(q.mode||'basic')
+      &&JSON.stringify(normalize(saved.rows))===JSON.stringify(normalize(template)))saved={};
+    const rows=normalize(Array.isArray(saved.rows)?saved.rows:initial(q));
     let nextDepth=Number.isInteger(saved.nextDepth)?saved.nextDepth:rows.at(-1)?.depth||0;
     let mode=q.mode==='basic'?'basic':saved.mode||q.mode||'basic', focusIx=rows.length-1, report=null;
-    const draft=()=>({rows:rows.map(r=>({...r})),nextDepth,mode});
+    const draft=()=>({rows:rows.map(r=>({...r})),nextDepth,mode,editorVersion:2});
     const save=()=>opts.onDraft?.(draft());
-    const premCount=q.premises?.length||0;
-    const summary=make('div','pe-summary'),title=make('strong','','증명 작성'),modeSelect=make('select');
+    const summary=make('div','pe-summary'),title=make('strong','','나의 증명'),modeSelect=make('select');
     modeSelect.setAttribute('aria-label','허용 규칙');
     for(const [value,s] of [['basic','기본 규칙'],['derived','기본 + 파생규칙']]){
       if(value==='derived'&&q.mode==='basic')continue;
       const o=make('option','',s);o.value=value;modeSelect.append(o);
     }
     modeSelect.value=mode;modeSelect.disabled=Boolean(opts.exam)||q.mode==='basic';
-    summary.append(title,modeSelect);root.append(summary);
-    const legend=make('p','pe-legend','가정은 세로선으로 표시합니다. 참조 칸을 선택하면 행이나 보조 증명 구간을 고를 수 있습니다.');root.append(legend);
-    const surface=make('div','pe-surface'),picker=make('div','pe-picker'),tools=make('div','pe-tools'),depthText=make('small'),keys=make('div','pe-keys'),msg=make('div','pe-message'),actions=make('div','pe-actions');
-    msg.setAttribute('role','status');root.append(surface,tools,picker,keys,actions,msg);
+    const depthText=make('small');
+    summary.append(title,depthText,modeSelect);root.append(summary);
+    const legend=make('p','pe-legend',opts.exam?'수식과 규칙, 근거 줄을 작성하세요. Shift + Enter로 다음 행을 만듭니다.':'수식과 규칙, 근거 줄을 입력한 뒤 Enter로 한 단계를 확인하세요. 이전 행도 눌러 고칠 수 있습니다.');root.append(legend);
+    const surface=make('div','pe-surface'),picker=make('div','pe-picker'),tools=make('div','pe-tools'),keys=make('div','pe-keys'),msg=make('div','pe-message'),actions=make('div','pe-actions'),guide=make('div','pe-guided');
+    msg.setAttribute('role','status');root.append(surface,picker,keys,tools,actions,msg,guide);
     const button=(s,fn,cls='')=>{const b=make('button',cls,s);b.type='button';b.addEventListener('click',fn);return b;};
     const allInputs=()=>Array.from(surface.querySelectorAll('.pe-formula'));
+    const history=[];
+    const remember=()=>{history.push({...draft(),focusIx});if(history.length>32)history.shift();undo.disabled=false;};
+    const undo=button('↶ 되돌리기',()=>{
+      const last=history.pop();if(!last)return;
+      rows.splice(0,rows.length,...last.rows);nextDepth=last.nextDepth;mode=last.mode;modeSelect.value=mode;
+      redraw();focus(Math.min(last.focusIx,rows.length-1));msg.textContent='직전 편집을 되돌렸습니다.';
+      undo.disabled=!history.length;
+    });
+    undo.disabled=true;
     function focus(index){focusIx=index;const el=allInputs()[index];if(el)el.focus();}
     function redraw(touch=true){
       report=null;msg.textContent='';render();if(touch)save();
     }
-    function appendRow(ass=false){
+    function appendRow(ass=false,track=true){
       if(rows.length>=240){msg.textContent='최대 240행까지 작성할 수 있습니다.';return;}
       const last=rows.at(-1),reuse=last&&rows.length>premCount&&!last.formula&&!last.refs&&!last.rule;
+      if(track&&(!reuse||ass||last.depth!==nextDepth))remember();
       if(ass)nextDepth++;
       const r={formula:'',rule:ass?'Ass':'',refs:'',depth:nextDepth,arbitrary:''};
       if(reuse)rows[rows.length-1]=r;else rows.push(r);
@@ -347,47 +382,80 @@ globalThis.Proof = (() => {
     }
     function deleteRow(ix){
       if(ix<premCount)return;
+      remember();
       const no=ix+1;rows.splice(ix,1);
       for(const row of rows)row.refs=row.refs.replace(/\d+/g,number=>Number(number)===no?'?':String(Number(number)>no?Number(number)-1:Number(number)));
-      nextDepth=Math.min(nextDepth,rows.at(-1)?.depth||0);redraw();
+      nextDepth=Math.min(nextDepth,rows.at(-1)?.depth||0);
+      if(rows.length===premCount)rows.push({formula:'',rule:'',refs:'',depth:0,arbitrary:''});
+      focusIx=Math.min(ix,rows.length-1);redraw();
     }
     const add=button('＋ 행 추가',()=>appendRow()),open=button('가정 열기',()=>appendRow(true)),close=button('가정 해제',()=>{
       if(!nextDepth)return;
-      nextDepth--;redraw();msg.textContent=nextDepth?'안쪽 가정을 해제했습니다. 다음 행은 '+nextDepth+'단계 안에 추가됩니다.':'가정을 해제했습니다. 다음 행은 본 증명에 추가됩니다.';
+      remember();nextDepth--;
+      const last=rows.at(-1);if(last&&!last.formula&&!last.rule&&!last.refs)last.depth=nextDepth;
+      redraw();msg.textContent=nextDepth?'다음 행은 보조 증명 '+nextDepth+'단계에 추가됩니다.':'다음 행은 본 증명에 추가됩니다.';
     });
     const insert=button('선택 행 아래 삽입',()=>{
       if(rows.length>=240)return;
       const index=Math.max(premCount,Math.min(rows.length,focusIx+1));
+      remember();
       for(const row of rows)row.refs=row.refs.replace(/\d+/g,number=>String(Number(number)>index?Number(number)+1:Number(number)));
       rows.splice(index,0,{formula:'',rule:'',refs:'',depth:rows[index-1]?.depth||0,arbitrary:''});
       redraw();focus(index);
     });
-    tools.append(add,open,close,insert,depthText);
-    L.renderKeyboard(()=>allInputs()[focusIx]&&!allInputs()[focusIx].readOnly?allInputs()[focusIx]:allInputs().filter(e=>!e.readOnly).at(-1),keys);
+    tools.append(open,close,add,insert,undo);
+    const activeFormula=()=>allInputs()[focusIx]&&!allInputs()[focusIx].readOnly?allInputs()[focusIx]:allInputs().filter(e=>!e.readOnly).at(-1);
+    L.renderKeyboard(activeFormula,keys);
+    const bottom=button('⊥',()=>{const field=activeFormula();if(!field)return;field.focus();field.setRangeText('⊥',field.selectionStart,field.selectionEnd,'end');field.dispatchEvent(new Event('input',{bubbles:true}));});
+    bottom.setAttribute('aria-label','모순 기호 ⊥ 입력');bottom.onmousedown=e=>e.preventDefault();keys.append(bottom);
+    const hasStep=list=>list.slice(premCount).some(r=>r.formula||r.rule||r.refs||r.arbitrary||r.depth);
+    const filled=()=>hasStep(rows);
+    function updateGuide(){
+      if(opts.exam||!hasStep(template)){guide.replaceChildren();return;}
+      if(filled()){guide.replaceChildren();return;}
+      if(guide.childElementCount)return;
+      const start=button('빈칸 연습 시작',()=>{
+        if(filled())return;remember();rows.splice(0,rows.length,...normalize(template));
+        nextDepth=rows.at(-1)?.depth||0;
+        redraw();focus(Math.max(premCount,rows.findIndex((r,i)=>i>=premCount&&!r.formula)));opts.onScaffold?.();
+        msg.textContent='제공된 단계 다음의 빈칸을 채워 보세요.';
+      },'pe-mini');
+      guide.append(start,make('span','','풀이 앞부분을 제공하는 힌트입니다.'));
+    }
     function showRefs(ix,el) {
       picker.replaceChildren();
       const info=make('small','',(ix+1)+'행의 참조 선택 · 선택한 번호를 다시 누르면 해제합니다.');picker.append(info);
-      const toggle=t=>{const parts=String(rows[ix].refs||'').split(',').map(x=>x.trim()).filter(Boolean),j=parts.indexOf(t);if(j<0)parts.push(t);else parts.splice(j,1);rows[ix].refs=parts.join(',');el.value=rows[ix].refs;clearFeedback();save();};
+      const toggle=t=>{remember();const parts=String(rows[ix].refs||'').split(',').map(x=>x.trim()).filter(Boolean),j=parts.indexOf(t);if(j<0)parts.push(t);else parts.splice(j,1);rows[ix].refs=parts.join(',');el.value=rows[ix].refs;clearFeedback();save();};
       for(let n=0;n<ix;n++){
         picker.append(button(String(n+1),()=>toggle(String(n+1))));
-        if(rule(rows[n].rule)==='Ass'&&rows[n].depth===rows[ix].depth+1){
+        const sameDepth=rows[n].depth===rows[ix].depth&&['→I','¬I','∃E'].includes(rule(rows[ix].rule));
+        if(rule(rows[n].rule)==='Ass'&&(rows[n].depth===rows[ix].depth+1||sameDepth)){
           let end=n;
           while(end+1<ix&&rows[end+1].depth>=rows[n].depth&&!(rule(rows[end+1].rule)==='Ass'&&rows[end+1].depth===rows[n].depth))end++;
-          if(rows[end].depth===rows[n].depth)picker.append(button((n+1)+'–'+(end+1),()=>toggle((n+1)+'-'+(end+1))));
+          if(rows[end].depth===rows[n].depth&&(!sameDepth||end===ix-1))picker.append(button((n+1)+'–'+(end+1),()=>toggle((n+1)+'-'+(end+1))));
         }
       }
       picker.append(button('접기',()=>picker.replaceChildren()));
     }
     function clearFeedback(){
       if(report){report=null;surface.querySelectorAll('.pe-feedback').forEach(e=>e.remove());surface.querySelectorAll('.pe-bad').forEach(e=>e.classList.remove('pe-bad'));}
-      msg.textContent='';
+      msg.textContent='';updateGuide();
+    }
+    // One undo entry per field visit, in addition to structural operations.
+    function trackField(el){
+      let started=false;
+      el.addEventListener('focus',()=>{started=false;});
+      el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{
+        if(!started){remember();started=true;}
+      },true);
     }
     function render(){
       surface.replaceChildren();picker.replaceChildren();
       const header=make('div','pe-line pe-header');
-      ['행','논리식','적용 규칙','참조','임의',''].forEach(t=>header.append(make('span','',t)));surface.append(header);
+      ['줄','명제','추론 규칙','근거 줄','임의',''].forEach(t=>header.append(make('span','',t)));surface.append(header);
+      const control=(className,caption,field)=>{const label=make('label','pe-control '+className);label.append(make('span','',caption),field);return label;};
       rows.forEach((r,ix)=>{
-        const line=make('div','pe-line'),locked=ix<premCount;line.addEventListener('focusin',()=>{focusIx=ix;});
+        const locked=ix<premCount,line=make('div','pe-line'+(locked?' pe-premise':''));line.addEventListener('focusin',()=>{focusIx=ix;});
         line.append(make('span','pe-num',String(ix+1)));
         const indent=make('div','pe-scope'+(r.rule==='Ass'?' assumption':''));
         for(let j=0;j<Math.min(20,r.depth);j++)indent.append(make('i'));
@@ -399,26 +467,51 @@ globalThis.Proof = (() => {
         if(r.rule&&!choices.includes(r.rule))choices.push(r.rule);
         for(const k of choices){const o=make('option','',labels[k]||'규칙 선택');o.value=k;select.append(o);}
         select.value=r.rule;select.disabled=locked||r.rule==='Ass';
-        select.addEventListener('change',()=>{r.rule=select.value;clearFeedback();save();});line.append(select);
-        const ref=make('input');ref.value=r.refs||'';ref.placeholder='1,2';ref.readOnly=locked||r.rule==='Ass';ref.setAttribute('aria-label',(ix+1)+'행 참조');
-        ref.addEventListener('focus',()=>{if(!ref.readOnly)showRefs(ix,ref);});ref.addEventListener('input',()=>{r.refs=ref.value;clearFeedback();save();});line.append(ref);
-        const mark=make('input');mark.value=r.arbitrary||'';mark.placeholder='â';mark.readOnly=locked;mark.title='임의의 이름 (예: a)';mark.setAttribute('aria-label',(ix+1)+'행 임의 이름');
-        mark.addEventListener('input',()=>{r.arbitrary=mark.value;clearFeedback();save();});line.append(mark);
+        select.addEventListener('change',()=>{r.rule=select.value;clearFeedback();save();});line.append(control('pe-rule','추론 규칙',select));
+        const ref=make('input');ref.value=r.refs||'';ref.readOnly=locked||r.rule==='Ass';ref.placeholder=ref.readOnly?'':'줄 번호';ref.setAttribute('aria-label',(ix+1)+'행 참조');
+        ref.addEventListener('focus',()=>{if(!ref.readOnly)showRefs(ix,ref);});ref.addEventListener('input',()=>{r.refs=ref.value;clearFeedback();save();});line.append(control('pe-refs','근거 줄',ref));
+        const mark=make('input');mark.value=r.arbitrary||'';mark.placeholder=locked?'':'이름';mark.readOnly=locked;mark.title='임의의 이름 (예: a)';mark.setAttribute('aria-label',(ix+1)+'행 임의 이름');
+        mark.addEventListener('input',()=>{r.arbitrary=mark.value;clearFeedback();save();});line.append(control('pe-mark','임의 이름',mark));
+        if(!locked)[form,select,ref,mark].forEach(trackField);
         const del=button('×',()=>deleteRow(ix),'pe-x');del.disabled=locked;del.setAttribute('aria-label',(ix+1)+'행 삭제');line.append(del);surface.append(line);
         if(report && !opts.exam && !locked){
           const item=report.lines[ix];if(!item.ok)line.classList.add('pe-bad');
           surface.append(make('div','pe-feedback'+(item.ok?' good':''),item.ok?'✓ 규칙과 참조 범위가 맞습니다.':item.reason));
         }
       });
-      depthText.textContent=nextDepth?'다음 행 · 보조 증명 '+nextDepth+'단계':'다음 행 · 본 증명';
+      depthText.textContent=nextDepth?'가정 범위 · 깊이 '+nextDepth:'기본 범위';updateGuide();
       close.disabled=nextDepth<=0;open.disabled=nextDepth>=20;
     }
     function check(){if(opts.exam)return;report=analyze(q,draft());render();const first=report.lines.find((line,i)=>!line.ok&&rows[i].formula.trim());if(first)opts.onMistake?.(first.reason);msg.textContent=report.complete?'모든 행이 유효하며 결론에 도달했습니다.':'행 아래의 검토 결과를 확인하세요.';}
-    if(!opts.exam)actions.append(button('행별 검사',check));
-    const submit=()=>{save();const result=assess(q,draft());if(!opts.exam){report=analyze(q,draft());render();msg.textContent=result.reason;}else msg.textContent='현재 답안을 기록했습니다.';opts.onGrade?.(result);};
+    const submit=()=>{save();const result=assess(q,draft());if(!opts.exam){if(result.status==='blank'){focus(premCount);msg.textContent=result.reason;return;}report=analyze(q,draft());render();msg.textContent=result.reason;}else msg.textContent='현재 답안을 기록했습니다.';opts.onGrade?.(result);};
+    function advance(){
+      if(opts.exam)return;
+      const ix=Math.max(premCount,Math.min(focusIx,rows.length-1)),r=rows[ix];
+      if(!r?.formula.trim()){focus(ix);msg.textContent=(ix+1)+'행에 논리식을 입력하세요.';return;}
+      const prefix=rows.slice(0,ix+1);
+      let checked=analyze(q,{rows:prefix,mode}), autoClose=false;
+      if(!checked.lines.at(-1).ok&&ix===rows.length-1&&r.depth>0&&['→I','¬I','∃E'].includes(r.rule)){
+        const candidate=prefix.slice();candidate[ix]={...r,depth:r.depth-1};
+        const atOuterDepth=analyze(q,{rows:candidate,mode});
+        if(atOuterDepth.lines.every(line=>line.ok)){checked=atOuterDepth;autoClose=true;}
+      }
+      const first=checked.lines.find(line=>!line.ok);
+      if(first){opts.onMistake?.(first.reason);focus(first.no-1);msg.textContent=first.no+'행 · '+first.reason;return;}
+      if(autoClose){remember();r.depth--;nextDepth=r.depth;}
+      if(checked.complete&&ix===rows.length-1){submit();return;}
+      if(ix===rows.length-1)appendRow(false,!autoClose);
+      else focus(ix+1);
+      msg.textContent=(ix+1)+'행을 확인했습니다.'+(autoClose?' 가정을 해제했습니다.':'');
+    }
+    if(!opts.exam)actions.append(button('단계 확인 & 추가',advance,'pe-advance'),button('행별 검사',check));
     actions.append(button(opts.exam?'답안 기록':'증명 제출',submit,'pe-submit'));
-    modeSelect.addEventListener('change',()=>{mode=modeSelect.value;redraw();});
-    root.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();if(opts.exam)submit();else check();}else if(e.key==='Enter'&&e.shiftKey){e.preventDefault();appendRow();}});
+    modeSelect.addEventListener('change',()=>{remember();mode=modeSelect.value;redraw();});
+    root.addEventListener('keydown',e=>{
+      if(e.isComposing||e.keyCode===229||e.key!=='Enter')return;
+      if(e.ctrlKey||e.metaKey){e.preventDefault();if(opts.exam)submit();else check();}
+      else if(e.shiftKey){e.preventDefault();appendRow();}
+      else if(!opts.exam&&e.target.matches('input:not([readonly])')){e.preventDefault();advance();}
+    });
     if(!rows.length||rows.length===premCount)rows.push({formula:'',rule:'',refs:'',arbitrary:'',depth:0});
     render();save();
     return {draft,assess:()=>assess(q,draft()),check};

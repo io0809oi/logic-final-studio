@@ -57,7 +57,7 @@ const Study = (() => {
     '함수 항과 양화 규칙':['보편 양화 규칙','함수 항 번역'],'존재 제거와 증인':['보편 양화 규칙','모델과 대체예'],
     '한정 기술구':['수량과 동일성','존재와 유일성'],'러셀의 한정 기술구':['수량과 동일성'],'존재와 유일성':['수량과 동일성'],
     '다중 양화사':['양화와 관계 번역','구문과 범위'],'삼항 관계의 논항 순서':['양화와 관계 번역'],
-    '동일성과 반례':['동일성 추론','모델과 대체예'],'파생 규칙':['조건문 범위','보편 양화 규칙'],
+    '동일성 진리나무':['동일성 추론','모델과 대체예'],'파생 규칙':['조건문 범위','보편 양화 규칙'],
     '문장의 논리적 성격':['모델과 대체예'],'관계 추리':['관계의 성질','양화와 관계 번역']
   };
   function recommend(s,bank,base=bank,avoid=null){
@@ -89,7 +89,7 @@ const Study = (() => {
     if(q.kind==='choice'){
       if(!Number.isInteger(d.pick))return blank;
       const ok=d.pick===q.correct;
-      return {status:ok?'correct':'incorrect',fraction:ok?1:0,reason:ok?'선택한 답이 조건을 모두 만족합니다.':'선택한 답은 문제의 조건을 만족하지 않습니다. '+q.solution};
+      return {status:ok?'correct':'incorrect',fraction:ok?1:0,reason:ok?'선택한 답이 조건을 모두 만족합니다.':'선택한 보기를 문제의 조건에 다시 대입해 보세요. 근거는 예시 풀이에서 확인할 수 있습니다.'};
     }
     const raw=String(d.text||'').trim();if(!raw)return blank;
     if(q.kind==='essay')return {status:'review',fraction:0,reason:'서술형은 채점 기준별로 답안의 근거를 직접 대조하세요.'};
