@@ -69,6 +69,7 @@ function openSlot(id,{freshVisit=true}={}){
 }
 function enterRoom(mode,options,requested){
   if(state.exam)return;
+  if(mode!=='tree'&&location.hash==='#tree'){const url=new URL(location.href);url.hash='';history.replaceState(null,'',url.href);}
   rememberRoom();accrue();const pref=roomPrefs.views[mode]||{};
   roomMode=mode;page='study';side=false;
   filter={...(options===undefined?pref.filters:options)};
@@ -149,6 +150,7 @@ function library(){
 function hintText(q,n,d){
   if(q.translationPrelude&&!d.preCommitted&&n<4)return ['먼저 문장의 논의 영역과 변하는 대상을 구분하세요.','양화사의 순서를 정한 뒤 술어의 논항 위치를 확인하세요.','자연어에 존재와 유일성이 모두 필요한지, 조건문과 연언 중 어느 쪽이 필요한지 확인하세요.'][n-1];
   if(q.kind==='proof'&&q.model?.length&&typeof Proof.hint==='function')return Proof.hint(q,d.value,n);
+  if(q.kind==='tree'&&n<4){const next=TreeTutor.hint(workingQuestion(q,d),d.value,n);if(next)return next;}
   return n===4?q.solution:(q.hints?.[n-1]||q.solution);
 }
 function rightPane(q){
@@ -159,7 +161,7 @@ function rightPane(q){
     button('solution',solutionOpen?'예시 풀이 접기':'예시 풀이 보기','textbtn')+
     (prior?button('prior','내 제출 기록','textbtn',q.id):'')+'</div>';
   const hints=Array.from({length:hintShown},(_,i)=>'<div class="hintstep"><small>힌트 '+(i+1)+'</small><p>'+E(hintText(q,i+1,d))+'</p></div>').join('');
-  const solution=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p></section>':'';
+  const solution=solutionOpen?'<section class="worked-example"><h3>예시 풀이</h3><p class="solution">'+E(answerText(q))+'</p>'+(q.kind==='tree'?TreeTutor.illustrate(q,E):'')+'</section>':'';
   return controls+hints+solution;
 }
 function relevantRules(q){
@@ -181,7 +183,7 @@ function problem(q,exam){
   const hasKey=typeof q.notation==='string'&&q.notation.length>0&&q.prompt.endsWith(q.notation);
   const task=hasKey?q.prompt.slice(0,-q.notation.length).trim():q.prompt;
   const key=hasKey?'<details class="notation question-key"><summary>기호 사전</summary><p>'+E(q.notation)+'</p></details>':'';
-  return '<article class="panel problem"><div class="problemmeta">'+label(q)+'<span class="spacer"></span>'+
+  return '<article class="panel problem"><div class="problemmeta">'+label(q)+(q.kind==='tree'?tag(Workshop.treeTasks[q.treeTask||'validity']):'')+'<span class="spacer"></span>'+
     (exam?'':button('resetask','다시 풀기','textbtn')+iconbtn('bookmark','즐겨찾기 전환','star',q.id))+
     '</div><h2>'+E(exam?kind(q):q.title)+'</h2><p class="question">'+E(task)+'</p>'+key+extra+
     (exam?'':'<details class="problemfoot"><summary>'+E(unit(q))+' · 출처</summary><span>'+E(q.source)+'</span></details>')+
@@ -199,7 +201,14 @@ function attachEditor(q,exam){
       $('#editor')?.remove();return;
     }else $('#prekeys').textContent='확정된 기호화 답안';
   }
-  const changed=v=>{if(state.exam&&Date.now()>=state.exam.end){finishExam(true);return;}if(!exam&&feedback&&JSON.stringify(d.value)!==JSON.stringify(v)){feedback=null;$('#feedback')?.replaceChildren();}d.value=v;persist();};
+  const changed=v=>{
+    if(state.exam&&Date.now()>=state.exam.end){finishExam(true);return;}
+    if(!exam&&feedback&&JSON.stringify(d.value)!==JSON.stringify(v)){feedback=null;$('#feedback')?.replaceChildren();}
+    const before=d.value?.docs?.[d.value.phase],after=v.docs?.[v.phase];
+    const newStep=!exam&&q.kind==='tree'&&hintShown&&(d.value?.phase!==v.phase||before?.selected!==after?.selected||before?.actions?.length!==after?.actions?.length||!!before?.initial!==!!after?.initial);
+    d.value=v;persist();
+    if(newStep&&$('#helper'))$('#helper').innerHTML=rightPane(q);
+  };
   if(q.kind==='proof'||q.kind==='tree'){
     const host=$('#editor');(q.kind==='proof'?Proof:Tree).mount(host,workingQuestion(q,d),{exam,draft:d.value,onDraft:changed,onScaffold:()=>{if(!exam){d.hints=Math.max(d.hints,3);persist();}},onMistake:reason=>{if(exam)return;d.mistakes=[...(d.mistakes||[]),{reason:String(reason),time:Date.now()}].slice(-24);persist();},onGrade:g=>{if(exam){toast('답안을 기록했습니다.');return;}if(g.status==='blank'){toast(g.reason);return;}record(q,assessFull(q,d,g));}});
   }else{
@@ -297,6 +306,12 @@ function report(){
   if(errors.length)$('#main').insertAdjacentHTML('beforeend','<section class="panel gap"><h2>풀이 도중 수정한 규칙 적용</h2>'+errors.map(m=>'<div class="auditentry">'+button('open',E(qBy(m.id).title),'textbtn',m.id)+'<p>'+E(m.reason)+'</p></div>').join('')+'</section>');
 }
 function ruleList(query=filter.search||''){const needle=query.toLowerCase();const matches=RULES.filter(r=>r.join(' ').toLowerCase().includes(needle));return matches.map(r=>'<details class="ruleitem"><summary><span class="ruletoken">'+E(r[0])+'</span><b>'+E(r[1])+'</b>'+ico('drop',15)+'</summary><p>'+E(r[2])+'</p><pre>'+E(r[3])+'</pre><small>'+E(r[4])+'</small></details>').join('')||empty('검색 결과가 없습니다','규칙 이름이나 기호를 바꿔 보세요.');}
+function popupRules(query){
+  if(!treeContext())return ruleList(query);
+  const matches=TreeTutor.rules.filter(r=>r.join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  return matches.map(r=>'<details class="ruleitem"><summary><span class="ruletoken">'+E(r[0])+'</span><b>'+E(r[1])+'</b>'+ico('drop',15)+'</summary><p>'+E(r[2])+'</p><pre>'+E(r[3])+'</pre></details>').join('')||empty('찾은 규칙이 없습니다','규칙 이름이나 기호를 바꿔 보세요.');
+}
+function treeContext(){return page==='study'&&(roomMode==='tree'||qBy(current)?.kind==='tree');}
 function tabs(opts,sel,act){return '<div class="tabs">'+opts.map(([key,t])=>button(act,E(t),sel===key?'on':'',key)).join('')+'</div>';}
 function rules(){
   const bar=tabs([['rules','규칙 검색'],['cards','암기 카드'],['summary','시험 직전 요약']],refTab,'reftab');
@@ -432,7 +447,7 @@ document.addEventListener('click',ev=>{
   if(a==='studiomenu'){
     dialog('학습 메뉴','<div class="studio-menu">'+navs.filter(([id])=>!Workshop.isMode(id)).map(([id,title,ic])=>button('nav',title,'secondary',id,ic)).join('')+button('backup','학습 기록 관리','secondary','','archive')+'</div>');
   }
-  if(a==='rulepopup'){dialog('규칙 안내','<label class="search">'+ico('search')+'<input type="search" id="popup-search" aria-label="규칙 검색" placeholder="규칙 이름·기호 검색"></label><div id="popup-rules">'+ruleList('')+'</div>');$('#popup-search').focus();}
+  if(a==='rulepopup'){dialog(treeContext()?'진리나무 규칙 안내':'규칙 안내','<label class="search">'+ico('search')+'<input type="search" id="popup-search" aria-label="규칙 검색" placeholder="규칙 이름·기호 검색"></label><div id="popup-rules">'+popupRules('')+'</div>');$('#popup-search').focus();}
   if(a==='wclear')filterRoom();
   if(a==='wlevel')filterRoom('level',v);
   if(a==='wstep'){const qs=roomQuestions(),i=qs.findIndex(q=>q.id===current),n=Number(v);const next=qs[i<0?0:i+n];if(next)study(next.id);}
@@ -500,7 +515,7 @@ document.addEventListener('input',ev=>{
     if(page==='study'){if(!ev.isComposing)filterRoom('search',ev.target.value);return;}
     filter.search=ev.target.value;limit=24;$('#results').innerHTML=results();document.querySelector('.recstrip')?.remove();stars();
   }
-  if(ev.target.id==='popup-search')$('#popup-rules').innerHTML=ruleList(ev.target.value);
+  if(ev.target.id==='popup-search')$('#popup-rules').innerHTML=popupRules(ev.target.value);
   if(ev.target.id==='rsearch'){filter.search=ev.target.value;$('#rulelist').innerHTML=ruleList();}
 });
 document.addEventListener('compositionend',ev=>{if(ev.target.id==='qsearch'&&page==='study'&&filter.search!==ev.target.value)filterRoom('search',ev.target.value);});
@@ -514,7 +529,8 @@ document.addEventListener('keydown',ev=>{
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden){rememberRoom();accrue();persist();}else{tick();if(!entered)startClock();}});
 window.addEventListener('pagehide',()=>{rememberRoom();accrue();persist();});
+window.addEventListener('hashchange',()=>{if(location.hash==='#tree'&&!state.exam&&(page!=='study'||roomMode!=='tree'))enterRoom('tree');});
 setInterval(tick,500);
-if(state.exam)render();else enterRoom(!roomPrefs.views[roomMode]&&qBy(state.last)?Workshop.methodOf(qBy(state.last)):roomMode);
+if(state.exam)render();else enterRoom(location.hash==='#tree'?'tree':!roomPrefs.views[roomMode]&&qBy(state.last)?Workshop.methodOf(qBy(state.last)):roomMode);
 stars();if(state.loadError)toast('저장 기록을 읽지 못했습니다. '+state.loadError);
 })();
